@@ -1,0 +1,51 @@
+# max_composite
+
+手札から出せる最大の合成数を探します．山札全体 (54枚，72桁) のような大きい手札も扱えます．
+出せる合成数をすべて列挙したいときは [search_composite](search_composite.md) を使います．
+
+## Code
+
+[max_composite.h](../core/max_composite.h)
+
+[search/max_composite.cpp](../search/max_composite.cpp) (実行プログラム)
+
+## Depends on
+
+[card.h](../core/card.h)
+
+[hand.h](../core/hand.h)
+
+[search_composite.h](../core/search_composite.h)
+
+128bit整数を使うので，MSVC ではビルドできません．
+
+## 実行プログラム
+
+```
+./build/max_composite [手札] [出力先フォルダ]
+./build/max_composite                  # 山札全体
+./build/max_composite 123456789TJQK
+```
+
+- 出力先の既定値は，実行した場所の `work/max_composite/<手札>` (山札全体は `work/max_composite/deck`) です．
+- `best.txt` に最大値の更新履歴を書きます．最後の行が今の最大です．行の先頭は素因数場の桁数です．
+- 約1分ごとに `checkpoint.txt` へ途中経過を保存します．Ctrl+C か `kill` で止めたときも保存し，同じ引数で実行すると続きから再開します．
+
+## 探索の方法
+
+素因数場の桁数 $d$ を $2$ から順に増やします．手札が $D$ 桁なら，素因数場が $d$ 桁の合成数は $10^{D-d}$ 未満です．
+見つかった最大値が $10^{D-d}$ 以上になれば，それ以降の $d$ を調べる必要はなく，全体での最大だと確定します．
+
+それぞれの $d$ では，「今の最大値より大きく $10^{D-d}$ 未満」になる組み合わせだけを調べます．
+
+- `search_small` : $d/2$ 桁以下の素数だけの積
+- `search_large` : $d/2+1$ 桁以上の素数を1つだけ使うもの
+
+候補ごとに，数字の枚数による判定，素数判定，`hand::pqkable` による正確な判定の順にふるい落とします．
+
+$d$ は19までです．山札全体では $d$ が1増えるごとに時間が約10倍になるので，全体での最大の確定までは現実的には終わりません．
+その場合にわかるのは「素因数場が $d$ 桁以下での最大」です．
+
+## テスト
+
+`./build/test_max_composite [シード] [手札の数]` で，全列挙した結果と，すべての $d$ について比較します．不一致があると終了コードが `1` になります．

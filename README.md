@@ -5,7 +5,7 @@
 | フォルダ | 内容 |
 | :-- | :-- |
 | `core/` | 計算コア（素数判定、素因数分解、手札、最大・最小素数、合成数探索） |
-| `search/` | 探索プログラム（合成数の全探索） |
+| `search/` | 探索プログラム（合成数の全列挙、最大の合成数） |
 | `test/` | テストとベンチマーク |
 | `docs/` | 各ファイルの説明 |
 | `expanded_program/` | Google Colab などで使う 1 ファイル版 |
@@ -28,6 +28,12 @@ cmake --build build -j
 
 ```
 ./build/search_composite 123456789TJQK
+```
+
+山札全体で出せる最大の合成数の探索（詳しくは [docs/max_composite.md](docs/max_composite.md)）:
+
+```
+./build/max_composite
 ```
 
 [cpp_library](https://github.com/yasunori0528/cpp_library) から履歴ごと分離したリポジトリです。

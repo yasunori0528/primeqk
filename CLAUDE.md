@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 C++ programs that compute and search for primes and composites in the card game 素数大富豪 (prime daifugo, "pqk"). README, docs, comments and commit messages are in Japanese. Split with its history from `cpp_library`.
 
 - `core/`: the header library
-- `test/`: `test_max_prime.cpp` (test and benchmark), `test_search_composite.cpp`, `max_prime_list.cpp` (reads 246 `hand expected` pairs from stdin; `test/data/max_prime_list.in`, expected output `.out`)
-- `search/`: `search_composite.cpp`, resumable parallel composite search; writes to `work/composite/`
+- `test/`: `test_max_prime.cpp` (test and benchmark), `test_search_composite.cpp`, `test_max_composite.cpp`, `max_prime_list.cpp` (reads 246 `hand expected` pairs from stdin; `test/data/max_prime_list.in`, expected output `.out`)
+- `search/`: resumable parallel searches, sharing `common.h`. `search_composite.cpp` lists every composite of a hand (`work/composite/`); `max_composite.cpp` finds only the largest, by default for the full deck (`work/max_composite/`)
 - `docs/`: one `.md` per header
 - `expanded_program/`: hand-copied single-file versions for Google Colab; not built by CMake and not updated with every header change
 - `old/`: archive of earlier versions; do not edit
@@ -35,7 +35,7 @@ No test framework. The randomized comparison with brute force (`test_with_simple
 
 Check `max_prime_list` against `test/data/max_prime_list.out` (the last line is the elapsed time). The expected values in the `.in` file are wrong for 24 hands (some are composite), so do not use them.
 
-`./build/test_search_composite [seed] [hands]` compares `hand::pqkable` and `composite_search` with brute force, including hands with `X`, and exits with 1 on a mismatch.
+`./build/test_search_composite [seed] [hands]` compares `hand::pqkable` and `composite_search` with brute force, including hands with `X`, and exits with 1 on a mismatch. `./build/test_max_composite [seed] [hands]` compares `max_composite_search` with that enumeration.
 
 ## Architecture
 
@@ -43,7 +43,7 @@ Check `max_prime_list` against `test/data/max_prime_list.out` (the last line is 
 
 1. include `head.h`
 2. define the global `mt19937 engine`
-3. include the others once each, in this order: `time.h`, `math.h`, `miller_rabin.h`, `pollard_rho.h`, `trial_divition.h`, `card.h`, `hand.h`, `max_prime.h`, `min_prime.h`, `search_composite.h`
+3. include the others once each, in this order: `time.h`, `math.h`, `miller_rabin.h`, `pollard_rho.h`, `trial_divition.h`, `card.h`, `hand.h`, `max_prime.h`, `min_prime.h`, `search_composite.h`, `max_composite.h` (only if used; needs `__int128`, so not MSVC)
 
 Functions are non-`inline`, so a program can have only one translation unit. `time.h` and `math.h` share names with system headers, so never add `core/` to the include path.
 
