@@ -14,12 +14,13 @@
 
 GMP と OpenMP が必要です。
 
-Windows（GMP は `vcpkg install gmp:x64-windows` で入れる）:
+WSL（Ubuntu）:
 
 ```
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/Library/vcpkg/scripts/buildsystems/vcpkg.cmake
-cmake --build build --config Release
-build\Release\test_max_prime.exe
+sudo apt install build-essential cmake libgmp-dev
+cmake -S . -B build
+cmake --build build -j
+./build/test_max_prime
 ```
 
 [cpp_library](https://github.com/yasunori0528/cpp_library) から履歴ごと分離したリポジトリです。

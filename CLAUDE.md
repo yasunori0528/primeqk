@@ -15,20 +15,24 @@ C++ programs that compute and search for primes and composites in the card game 
 
 ## Build and run
 
-Needs GMP (`vcpkg install gmp:x64-windows`) and OpenMP. From the repository root:
+Developed on WSL (Ubuntu, g++). Needs GMP and OpenMP (`sudo apt install build-essential cmake libgmp-dev`). From the repository root:
 
 ```
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/Library/vcpkg/scripts/buildsystems/vcpkg.cmake
-cmake --build build --config Release
+cmake -S . -B build
+cmake --build build -j
+./build/test_max_prime
+./build/max_prime_list < test/data/max_prime_list.in
 ```
+
+The default build type is Release.
 
 Each program with a `main` is one `add_primeqk_program(name source)` line in `CMakeLists.txt`.
-
-Windows Smart App Control, when on, blocks the unsigned executables ("Application Control policy has blocked this file"). Do not try to get around it; ask the user.
 
 ## Tests
 
 No test framework. The randomized comparison with brute force (`test_with_simple_solve`) in `test_max_prime.cpp` is off by default: set `SKIP_SMALL_TEST` to 0 to run it, and `SKIP_MIN_PRIME` to 0 to include `min_prime`. It prints mismatches but does not set a failing exit code. Its hands only use cards 1–13, never `X` or `0`.
+
+Check `max_prime_list` against `test/data/max_prime_list.out` (the last line is the elapsed time). The expected values in the `.in` file are wrong for 24 hands (some are composite), so do not use them.
 
 ## Architecture
 
@@ -49,7 +53,6 @@ Functions are non-`inline`, so a program can have only one translation unit. `ti
 ## Known issues
 
 - `max_prime` gives wrong results for hands containing `X`.
-- `max_prime` may return a prime that is not the largest (found by reading the code, not reproduced): once a thread sets `found`, others exit even if larger candidates remain. Use `max_prime_sequential` as the reference.
-- `max_prime` has no return statement for when no prime is found.
+- `max_prime` threads share the global `engine` (through `miller_rabin`) without locking, which is a data race.
 - `hand::play` increments `sz` where `discard` decrements it.
 - `hand::way_to_play` is an unimplemented stub.
