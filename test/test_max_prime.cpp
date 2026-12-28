@@ -29,6 +29,13 @@ void input(int n) {
 	}
 }
 
+// X を1~2枚含む手札 (総当たりが重いので5枚まで)
+void input_joker() {
+	input(engine() % 5 + 1);
+	s[0] = 'X';
+	if (s.size() < 4) s.push_back('X');
+}
+
 void output_input() {
 	cout << s << endl;
 }
@@ -125,7 +132,8 @@ void test() {
 
 void test_with_simple_solve() {
 	for (int i = 0; i < 1024; i++) {
-		input(engine() % 7 + 1);
+		if (i % 4 == 0) input_joker();
+		else input(engine() % 7 + 1);
 		//output_input();
 		ans_type ans = solve();
 		ans_type ans_simple = simple_solve();

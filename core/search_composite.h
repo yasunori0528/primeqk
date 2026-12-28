@@ -96,10 +96,7 @@ bool is_prime_64(uint64_t p) {
     }
     return true;
 #else
-    bool b;
-#pragma omp critical(engine_access)
-    b = miller_rabin(bigint(to_string(p)));
-    return b;
+    return miller_rabin(bigint(to_string(p)));
 #endif
 }
 

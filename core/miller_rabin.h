@@ -17,6 +17,8 @@ bool miller_rabin(bigint x, size_t k = 100) {
 	set<bigint> A;
 	{
 		bigint a_max = x - 1;
+		// engine は全スレッドで共有しているので，同時に使わない
+#pragma omp critical(engine_access)
 		while (A.size() < k) {
 			A.insert(engine() % a_max + 1);
 		}

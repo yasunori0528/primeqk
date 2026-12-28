@@ -67,7 +67,6 @@ bigint max_prime_sequential(hand h) {
 	return 0;
 }
 
-// TODO: Xを含むと結果が正しくないバグあり
 bigint max_prime(hand h) {
 
 	set<tuple<bigint, bigint, hand>> Q;

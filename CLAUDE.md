@@ -31,7 +31,7 @@ Each program with a `main` is one `add_primeqk_program(name source)` line in `CM
 
 ## Tests
 
-No test framework. The randomized comparison with brute force (`test_with_simple_solve`) in `test_max_prime.cpp` is off by default: set `SKIP_SMALL_TEST` to 0 to run it, and `SKIP_MIN_PRIME` to 0 to include `min_prime`. It prints mismatches but does not set a failing exit code. Its hands only use cards 1–13, never `X` or `0`.
+No test framework. The randomized comparison with brute force (`test_with_simple_solve`) in `test_max_prime.cpp` is off by default: set `SKIP_SMALL_TEST` to 0 to run it, and `SKIP_MIN_PRIME` to 0 to include `min_prime`. It prints mismatches but does not set a failing exit code. Its hands include `X` (up to 2, in hands of 5 cards or fewer) but never `0`.
 
 Check `max_prime_list` against `test/data/max_prime_list.out` (the last line is the elapsed time). The expected values in the `.in` file are wrong for 24 hands (some are composite), so do not use them.
 
@@ -45,6 +45,8 @@ Check `max_prime_list` against `test/data/max_prime_list.out` (the last line is 
 2. define the global `mt19937 engine`
 3. include the others once each, in this order: `time.h`, `math.h`, `miller_rabin.h`, `pollard_rho.h`, `trial_divition.h`, `card.h`, `hand.h`, `max_prime.h`, `min_prime.h`, `search_composite.h`, `max_composite.h` (only if used; needs `__int128`, so not MSVC)
 
+`engine` is shared by all threads: use it in parallel code only inside `#pragma omp critical(engine_access)`, and do not call `miller_rabin` there (it takes the same lock).
+
 Functions are non-`inline`, so a program can have only one translation unit. `time.h` and `math.h` share names with system headers, so never add `core/` to the include path.
 
 **Number type.** `head.h` selects `bigint` with `USE_GMP` / `USE_BOOST`. Use `bigint_to_int` for conversions.
@@ -55,7 +57,5 @@ Functions are non-`inline`, so a program can have only one translation unit. `ti
 
 ## Known issues
 
-- `max_prime` gives wrong results for hands containing `X`.
-- `max_prime` threads share the global `engine` (through `miller_rabin`) without locking, which is a data race.
 - `hand::play` increments `sz` where `discard` decrements it.
 - `hand::way_to_play` is an unimplemented stub.
