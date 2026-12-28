@@ -43,26 +43,26 @@ target_compile_options(${PROJECT_NAME} PRIVATE
 )
 
 # パス設定
-set(GMP_DIR "D:/_others/prim/library/vcpkg/vcpkg/installed/x64-windows") # FIXME: 各自パス設定
-set(BOOST_PATH "C:/Users/0108409038/Documents/Visual Studio 2022/boost_1_82_0") # FIXME: 各自パス設定
+#set(GMP_DIR "C:/Library/gmp-6.3.0") # FIXME: 各自パス設定
+set(BOOST_PATH "C:/Library/boost_1_90_0") # FIXME: 各自パス設定
 #set(MPI_DIR "")
+
+# vcpkg 経由で GMP を探す
+find_path(GMP_INCLUDE_DIR NAMES gmp.h REQUIRED)
+find_library(GMP_LIBRARY   NAMES gmp   REQUIRED)
+find_library(GMPXX_LIBRARY NAMES gmpxx REQUIRED)
 
 # インクルード
 target_include_directories(${PROJECT_NAME} PRIVATE
-    "${GMP_DIR}/include"
+    "${GMP_INCLUDE_DIR}"
     "${BOOST_PATH}"
     #"${MPI_DIR}/include"
 )
 
-# リンクディレクトリ
-target_link_directories(${PROJECT_NAME} PRIVATE
-    "${GMP_DIR}/lib"
-)
-
 # リンクライブラリ
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    gmp
-    gmpxx
+    "${GMP_LIBRARY}"
+    "${GMPXX_LIBRARY}"
     #$<$<PLATFORM_ID:Windows>:${MPI_DIR}/lib/release/impi.lib>
     #$<$<PLATFORM_ID:Linux>:${MPI_DIR}/lib/release/libmpi.a>
     #$<$<PLATFORM_ID:Linux>:${MPI_DIR}/lib/libmpicxx.a>
@@ -73,6 +73,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 # OpenMPの設定
 
 find_package(OpenMP REQUIRED)
+message("${OpenMP_CXX_FLAGS}")
 
 target_compile_options(${PROJECT_NAME} PRIVATE 
     "${OpenMP_CXX_FLAGS}"

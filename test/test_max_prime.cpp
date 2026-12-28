@@ -166,13 +166,13 @@ int main() {
 #if not SKIP_SMALL_TEST
 	test_with_simple_solve();
 #endif
-	calc_time_big_case(80);
-	calc_time_big_case(80);
-	calc_time_big_case(80);
-	calc_time_big_case(80);
-	calc_time_big_case(80);
-	calc_time_big_case(80);
-	calc_time_big_case(80);
+	calc_time_big_case(10);
+	calc_time_big_case(20);
+	calc_time_big_case(30);
+	calc_time_big_case(40);
+	calc_time_big_case(50);
+	calc_time_big_case(60);
+	calc_time_big_case(70);
 	calc_time_big_case(80);
 }
 //O(n^3)
