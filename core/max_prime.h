@@ -73,21 +73,21 @@ bigint max_prime(hand h) {
 	set<tuple<bigint, bigint, hand>> Q;
 	Q.insert(make_tuple(h.max_natural().first, bigint(0), h));
 
-	bool found = false;
-	bigint result = 0;
+	bigint result = 0; // これまでに見つかった最大の素数
 
 	int active_threads = 0;
 
-#pragma omp parallel shared(Q, found, result, active_threads)
+#pragma omp parallel shared(Q, result, active_threads)
 	{
 		while (true) {
 			tuple<bigint, bigint, hand> task;
 			bool has_task = false;
+			bool finished = false;
 
-			// Qから要素を取得
+			// Qから要素を取得 (上界が result 以下の要素は調べる必要がない)
 #pragma omp critical(q_access)
 			{
-				if (!Q.empty()) {
+				if (!Q.empty() && get<0>(*Q.rbegin()) > result) {
 					auto itr = Q.rbegin();
 					task = *itr;
 					Q.erase(*itr);
@@ -96,34 +96,24 @@ bigint max_prime(hand h) {
 					//cout << "active_threads=" << active_threads << endl;
 				}
 				else {
-					has_task = false;
+					// 処理中のスレッドは result より大きい候補を追加しうるので，全スレッドがアイドルのときだけ終了
+					finished = (active_threads == 0);
 				}
 			}
 
-			// Qが空かつ全スレッドがアイドルなら終了
-			if (!has_task) {
-				if (active_threads == 0) {
-					break;
-				}
-				continue;
-			}
+			if (finished) break;
+			if (!has_task) continue;
 
 			auto [max_x, x, g] = task;
 
 			// handを使い切ったケース
 			if (g.size() == 0) {
-				if (max_number_test(x)) {
-#pragma omp critical(result_update)
-					{
-						found = true;
-						if (x >= result) result = x;
-					}
-				}
+				bool is_prime = max_number_test(x);
 #pragma omp critical(q_access)
 				{
+					if (is_prime && x > result) result = x;
 					active_threads--;
 				}
-				if (found) break;
 				continue;
 			}
 
@@ -165,5 +155,5 @@ bigint max_prime(hand h) {
 		}
 	}
 
-	if (found) return result;
+	return result;
 }
