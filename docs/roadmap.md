@@ -35,7 +35,7 @@
 - フォルダを整理し、Windows（MSVC）でビルドが通ることを確認した
 - WSL（g++ 13）でビルドと実行を確認した。Windows では、その後の変更を含めたビルドは未確認
 - `expanded_program/` はビルド対象外で、コンパイルも未確認
-- GitHub にはまだ上げていない
+- GitHub の `yasunori0528/primeqk` で公開した
 
 ## 今後の手順
 
@@ -45,7 +45,7 @@
 - [x] `max_prime_list` に `test/data/max_prime_list.in` を入力し、246 件を期待値と照合する（`.out` と全件一致。`.in` に書かれた期待値は 24 件が誤り）
 - [x] `test_max_prime.cpp` の `SKIP_SMALL_TEST` を 0 にして、総当たりと比較する（`min_prime` も含めて不一致なし）
 - [x] `max_prime` が最大でない素数を返す可能性を調べる（7 枚以上の手札 10000 件中 17 件で再現し、修正した。修正後は `max_prime_sequential` と一致）
-- [ ] GitHub に `primeqk` リポジトリを作り、push する
+- [x] GitHub に `primeqk` リポジトリを作り、push する
 
 ### 2. 合成数の探索
 
