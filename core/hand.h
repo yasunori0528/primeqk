@@ -157,8 +157,11 @@ public:
     }
 
     //sを出せるかどうか (s = [0-9*^=]*)
-    bool pqkable(string &s) {
-        if(hand(s).max_natural().second > max_natural().second) return false;
+    bool pqkable(string s) {
+        int s_digit = 0, h_digit = 0;
+        for(char c : s) if(!is_symbol(c)) s_digit++;
+        for(int i = 0; i < NUM_CARD_TYPES; i++) h_digit += count(i) * (i < 10 ? 1 : 2);
+        if(s_digit > h_digit) return false;
         
         //sを 0,1,2,3,4,5,6,7,8,9,10,11,12,13,110,111,112,113 に分割する．
         s.push_back('=');
@@ -261,8 +264,9 @@ public:
             //vs残り : 10~13
             //vh残り : 0~3,X
 
-            //10,12,13
+            //10,12,13 (11は1を2枚使うので後回し)
             for(int i = 0; i < 4; i++) {
+                if(i == 1) continue;
                 int d = min(vh2[i], vs2[i+10]);
                 vs2[i+10] -= d;
                 vh2[1] -= d;

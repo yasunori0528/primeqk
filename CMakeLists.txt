@@ -40,3 +40,5 @@ endfunction()
 
 add_primeqk_program(test_max_prime test/test_max_prime.cpp)
 add_primeqk_program(max_prime_list test/max_prime_list.cpp)
+add_primeqk_program(test_search_composite test/test_search_composite.cpp)
+add_primeqk_program(search_composite search/search_composite.cpp)

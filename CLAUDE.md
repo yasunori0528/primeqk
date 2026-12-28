@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 C++ programs that compute and search for primes and composites in the card game 素数大富豪 (prime daifugo, "pqk"). README, docs, comments and commit messages are in Japanese. Split with its history from `cpp_library`.
 
 - `core/`: the header library
-- `test/`: `test_max_prime.cpp` (test and benchmark), `max_prime_list.cpp` (reads 246 `hand expected` pairs from stdin; `test/data/max_prime_list.in`, expected output `.out`)
+- `test/`: `test_max_prime.cpp` (test and benchmark), `test_search_composite.cpp`, `max_prime_list.cpp` (reads 246 `hand expected` pairs from stdin; `test/data/max_prime_list.in`, expected output `.out`)
+- `search/`: `search_composite.cpp`, resumable parallel composite search; writes to `work/composite/`
 - `docs/`: one `.md` per header
 - `expanded_program/`: hand-copied single-file versions for Google Colab; not built by CMake and not updated with every header change
 - `old/`: archive of earlier versions; do not edit
@@ -34,6 +35,8 @@ No test framework. The randomized comparison with brute force (`test_with_simple
 
 Check `max_prime_list` against `test/data/max_prime_list.out` (the last line is the elapsed time). The expected values in the `.in` file are wrong for 24 hands (some are composite), so do not use them.
 
+`./build/test_search_composite [seed] [hands]` compares `hand::pqkable` and `composite_search` with brute force, including hands with `X`, and exits with 1 on a mismatch.
+
 ## Architecture
 
 **Headers depend on include order.** Only `head.h` has an include guard. Every entry point must:
@@ -48,7 +51,7 @@ Functions are non-`inline`, so a program can have only one translation unit. `ti
 
 **Cards and hands.** Cards are characters: `0`–`9`, `T J Q K` = 10–13, `X` = joker, `a`–`n` = a joker assigned 0–13. `hand` packs card counts into 4 bits each of a `uint64_t`.
 
-**Searches.** `max_prime` (OpenMP), `max_prime_sequential` and `min_prime` are best-first searches; `*_potential` bounds and `*_exist_candidate` prunes by divisibility. `search_composite` prints every composite a hand can play; it has no checkpoint or resume yet.
+**Searches.** `max_prime` (OpenMP), `max_prime_sequential` and `min_prime` are best-first searches; `*_potential` bounds and `*_exist_candidate` prunes by divisibility. `composite_search` enumerates every composite a hand can play; its `const` methods take ranges, so the program in `search/` runs them in parallel and saves a checkpoint. `found.txt` must stay in deterministic order, because resuming truncates it to the length stored in `checkpoint.txt`.
 
 ## Known issues
 
