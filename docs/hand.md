@@ -4,19 +4,19 @@
 
 ## Code
 
-[hand.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/hand.cpp)
+[hand.h](../core/hand.h)
 
 ## Depends on
 
-[math.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/math.cpp)
+[math.h](../core/math.h)
 
-[card.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/card.cpp)
+[card.h](../core/card.h)
 
 ## Required by
 
-[max_prime.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/max_prime.cpp)
+[max_prime.h](../core/max_prime.h)
 
-[min_prime.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/min_prime.cpp)
+[min_prime.h](../core/min_prime.h)
 
 ## メンバ変数
 
@@ -25,7 +25,7 @@
 
 ### data
 
-`data` を $16$ 進数で見たときの $i$ 桁目に，カード $i$ $(=$ [`int_to_char(i)`](https://github.com/yasunori0528/cpp_library/blob/main/document/primeqk/card.md#int_to_char) $)$ の所持枚数を格納します．
+`data` を $16$ 進数で見たときの $i$ 桁目に，カード $i$ $(=$ [`int_to_char(i)`](card.md#int_to_char) $)$ の所持枚数を格納します．
 
 - `'0'` もカードとして扱えます．
 - 各カードにつき，管理できるのは $15$ 枚までです．

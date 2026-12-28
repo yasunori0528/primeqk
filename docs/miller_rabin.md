@@ -2,19 +2,19 @@
 
 ## Code
 
-[miller_rabin.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/miller_rabin.cpp)
+[miller_rabin.h](../core/miller_rabin.h)
 
 ## Depends on
 
-[math.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/math.cpp)
+[math.h](../core/math.h)
 
 ## Required by
 
-[pollard_rho.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/pollard_rho.cpp)
+[pollard_rho.h](../core/pollard_rho.h)
 
-[max_prime.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/max_prime.cpp)
+[max_prime.h](../core/max_prime.h)
 
-[min_prime.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/min_prime.cpp)
+[min_prime.h](../core/min_prime.h)
 
 ```cpp
 bool miller_rabin(bigint x, size_t k = 100)

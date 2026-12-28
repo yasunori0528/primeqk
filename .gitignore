@@ -1,0 +1,9 @@
+# ビルド生成物
+build/
+out/
+.vs/
+*.exe
+a.out
+
+# 探索の生データ・途中経過（厳選した結果だけ results/ に置く）
+work/

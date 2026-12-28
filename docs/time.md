@@ -4,7 +4,7 @@
 
 ## Code
 
-[time.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/time.cpp)
+[time.h](../core/time.h)
 
 ## get_time_ns
 

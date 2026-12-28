@@ -6,16 +6,16 @@ max_prime とほぼ同じです．
 
 ## Code
 
-[min_prime.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/min_prime.cpp)
+[min_prime.h](../core/min_prime.h)
 
 ## Depends on
 
-[math.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/math.cpp)
+[math.h](../core/math.h)
 
-[card.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/card.cpp)
+[card.h](../core/card.h)
 
-[hand.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/hand.cpp)
+[hand.h](../core/hand.h)
 
-[miller_rabin.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/miller_rabin.cpp)
+[miller_rabin.h](../core/miller_rabin.h)
 
-[pollard_rho.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/pollard_rho.cpp)
+[pollard_rho.h](../core/pollard_rho.h)

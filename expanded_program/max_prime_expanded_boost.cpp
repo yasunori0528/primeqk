@@ -1,4 +1,4 @@
-#include "../head.h"
+#include "../core/head.h"
 
 random_device seed_gen;
 mt19937 engine(seed_gen());

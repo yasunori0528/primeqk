@@ -1,85 +1,42 @@
-cmake_minimum_required(VERSION 3.5.0)
+cmake_minimum_required(VERSION 3.15)
 
-project(primeqk VERSION 0.1.0 LANGUAGES C CXX)
+project(primeqk VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(SOURCES
-    head.h
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
 
-    time.h
-    math.h
-    miller_rabin.h
-    pollard_rho.h
-    trial_divition.h
-    card.h
-    hand.h
-    max_prime.h
-    min_prime.h
-    search_composite.h
-
-    #z_test.cpp
-    #expanded_program/max_prime_expanded.cpp
-    #expanded_program/max_prime_expanded_boost.cpp
-    test/test_max_prime.cpp
-)
-
-add_executable(${PROJECT_NAME}
-    ${SOURCES}
-)
-
-# マクロ定義
-target_compile_definitions(${PROJECT_NAME} PRIVATE
-    $<$<PLATFORM_ID:Windows>:__WINDOWS__>
-    $<$<PLATFORM_ID:Linux>:__LINUX__>
-)
-
-# コンパイルオプション
-target_compile_options(${PROJECT_NAME} PRIVATE 
-    "-O3"
-    "-mavx2" # for AVX2
-    #"-march=skylake-avx512" # for AVX512
-    "-mfma" # for FMA
-    #"-no-fma"
-)
-
-# パス設定
-#set(GMP_DIR "C:/Library/gmp-6.3.0") # FIXME: 各自パス設定
-set(BOOST_PATH "C:/Library/boost_1_90_0") # FIXME: 各自パス設定
-#set(MPI_DIR "")
-
-# vcpkg 経由で GMP を探す
+# GMP (Windows では vcpkg 経由で探す)
 find_path(GMP_INCLUDE_DIR NAMES gmp.h REQUIRED)
 find_library(GMP_LIBRARY   NAMES gmp   REQUIRED)
 find_library(GMPXX_LIBRARY NAMES gmpxx REQUIRED)
-
-# インクルード
-target_include_directories(${PROJECT_NAME} PRIVATE
-    "${GMP_INCLUDE_DIR}"
-    "${BOOST_PATH}"
-    #"${MPI_DIR}/include"
-)
-
-# リンクライブラリ
-target_link_libraries(${PROJECT_NAME} PRIVATE
-    "${GMP_LIBRARY}"
-    "${GMPXX_LIBRARY}"
-    #$<$<PLATFORM_ID:Windows>:${MPI_DIR}/lib/release/impi.lib>
-    #$<$<PLATFORM_ID:Linux>:${MPI_DIR}/lib/release/libmpi.a>
-    #$<$<PLATFORM_ID:Linux>:${MPI_DIR}/lib/libmpicxx.a>
-    #$<$<PLATFORM_ID:Linux>:"rt">
-    #$<$<PLATFORM_ID:Linux>:"pthread">
-)
-
-# OpenMPの設定
-
 find_package(OpenMP REQUIRED)
-message("${OpenMP_CXX_FLAGS}")
 
-target_compile_options(${PROJECT_NAME} PRIVATE 
-    "${OpenMP_CXX_FLAGS}"
-    #"${OpenMP_CXX_FLAGS}-simd"
+# 全プログラム共通の設定
+add_library(primeqk_core INTERFACE)
+target_compile_definitions(primeqk_core INTERFACE
+    $<$<PLATFORM_ID:Windows>:__WINDOWS__>
+    $<$<PLATFORM_ID:Linux>:__LINUX__>
 )
-
-target_link_libraries(${PROJECT_NAME} PRIVATE
+target_compile_options(primeqk_core INTERFACE
+    $<$<CXX_COMPILER_ID:MSVC>:/utf-8>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O3 -mavx2 -mfma>
+)
+# core/ には time.h, math.h があるため，インクルードパスには追加しない
+target_include_directories(primeqk_core INTERFACE "${GMP_INCLUDE_DIR}")
+target_link_libraries(primeqk_core INTERFACE
+    "${GMPXX_LIBRARY}"
+    "${GMP_LIBRARY}"
     OpenMP::OpenMP_CXX
 )
+
+# main を持つ .cpp ごとに実行ファイルを1つ作る
+function(add_primeqk_program name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE primeqk_core)
+endfunction()
+
+add_primeqk_program(test_max_prime test/test_max_prime.cpp)
+add_primeqk_program(max_prime_list test/max_prime_list.cpp)

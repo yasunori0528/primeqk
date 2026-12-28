@@ -1,18 +1,18 @@
-#include "head.h"
+#include "../core/head.h"
 
 random_device seed_gen;
 mt19937 engine(seed_gen());
 
-#include "time.h"
-#include "math.h"
-#include "miller_rabin.h"
-//#include "pollard_rho.h"
-//#include "trial_divition.h"
-#include "card.h"
-#include "hand.h"
-#include "max_prime.h"
-#include "min_prime.h"
-#include "search_composite.h"
+#include "../core/time.h"
+#include "../core/math.h"
+#include "../core/miller_rabin.h"
+//#include "../core/pollard_rho.h"
+//#include "../core/trial_divition.h"
+#include "../core/card.h"
+#include "../core/hand.h"
+#include "../core/max_prime.h"
+#include "../core/min_prime.h"
+#include "../core/search_composite.h"
 
 int main() {
 	int64_t t_start = get_time_ns();

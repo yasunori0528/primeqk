@@ -6,19 +6,19 @@
 
 ## Code
 
-[card.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/card.cpp)
+[card.h](../core/card.h)
 
 ## Depends on
 
-[math.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/math.cpp)
+[math.h](../core/math.h)
 
 ## Required by
 
-[hand.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/hand.cpp)
+[hand.h](../core/hand.h)
 
-[max_prime.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/max_prime.cpp)
+[max_prime.h](../core/max_prime.h)
 
-[min_prime.cpp](https://github.com/yasunori0528/cpp_library/blob/main/library/primeqk/min_prime.cpp)
+[min_prime.h](../core/min_prime.h)
 
 ## int_to_char
 
