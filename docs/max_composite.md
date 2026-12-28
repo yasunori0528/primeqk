@@ -31,6 +31,30 @@
 - `best.txt` に最大値の更新履歴を書きます．最後の行が今の最大です．行の先頭は素因数場の桁数です．
 - 約1分ごとに `checkpoint.txt` へ途中経過を保存します．Ctrl+C か `kill` で止めたときも保存し，同じ引数で実行すると続きから再開します．
 
+## 進捗をオンラインで見る
+
+[search/publish_progress.py](../search/publish_progress.py) は，途中経過を GitHub Gist に10分ごとに載せます．`gh` コマンドでのログインが必要です．
+探索の出力ファイルを読むだけなので，探索の実行中に起動や停止をしてもかまいません．
+
+最初に1回だけ，Gist を作ります．URL が表示されます (`checkpoint.txt` が必要なので，探索を一度始めたあとに実行します)．
+
+```
+python3 search/publish_progress.py --dry-run         # 投稿せずに内容を確認
+python3 search/publish_progress.py --create --once   # Gist を作る
+```
+
+以後は次のコマンドで，探索と Gist の更新がまとめて動きます．端末を閉じても動き続けます．
+
+```
+nohup setsid search/run_max_composite.sh > /dev/null 2>&1 &   # 開始・再開
+pkill -x max_composite                                        # 保存して停止．Gist も「停止中」になる
+```
+
+- 山札全体以外のときは，`publish_progress.py` に出力先フォルダを，`run_max_composite.sh` に手札と出力先フォルダを渡します．
+- Gist は，URL を知っている人なら誰でも見られます．
+- `run_max_composite.sh` は探索の出力を出力先フォルダの `log.txt` に追記します．これがあると，現在の位置を詳しく表示します．
+- PC が止まると更新も止まります．「このページの更新」の時刻で判断してください．
+
 ## 探索の方法
 
 素因数場の桁数 $d$ を $2$ から順に増やします．手札が $D$ 桁なら，素因数場が $d$ 桁の合成数は $10^{D-d}$ 未満です．
