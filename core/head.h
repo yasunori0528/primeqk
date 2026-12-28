@@ -34,46 +34,43 @@
 
 #include <gmp.h>
 #include <gmpxx.h>
-using uint = unsigned long long;
 using bigint = mpz_class;
 inline const  bigint INF(std::string(255, '9'));
 
 #elif USE_BOOST
 
 #include <boost/multiprecision/cpp_int.hpp>
-using uint = unsigned long long;
 using bigint = boost::multiprecision::cpp_int;
 inline const bigint INF(std::string(255, '9'));
 
 #else
 
-using uint = unsigned long long;
 using bigint = long long;
 inline const bigint INF = LLONG_MAX;
 
 #endif
 
 template<typename T>
-uint bigint_to_int(T x);
+uint64_t bigint_to_int(T x);
 
 #if USE_GMP
 
 template<>
-uint bigint_to_int<bigint>(bigint x) {
+uint64_t bigint_to_int<bigint>(bigint x) {
 	return x.get_ui();
 }
 
 #elif USE_BOOST
 
 template<>
-uint bigint_to_int<bigint>(boost::multiprecision::cpp_int x) {
-	return static_cast<uint>(x);
+uint64_t bigint_to_int<bigint>(boost::multiprecision::cpp_int x) {
+	return static_cast<uint64_t>(x);
 }
 
 #else
 
 template<>
-uint bigint_to_int<bigint>(bigint x) {
+uint64_t bigint_to_int<bigint>(bigint x) {
 	return x;
 }
 

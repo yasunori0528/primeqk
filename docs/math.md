@@ -21,12 +21,12 @@
 ## bigint_to_int
 
 ```cpp
-uint bigint_to_int(bigint x)
+uint64_t bigint_to_int(bigint x)
 ```
 
-多倍長整数を `uint` 型に変換します．
+多倍長整数を `uint64_t` 型に変換します．
 
-`x` が `uint` 型の範囲に収まらないときの挙動は未定義です．
+`x` が `uint64_t` 型の範囲に収まらないときの挙動は未定義です．
 
 gmp と boost 両方の関数を用意しているので，環境に合わせて使い分けてください．
 
