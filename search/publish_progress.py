@@ -9,6 +9,7 @@
   --dry-run   投稿せずに内容を表示する
 
 探索の出力先にある checkpoint.txt と log.txt (あれば) を読むだけなので，探索の実行中に起動・停止してよい．
+再開に必要な checkpoint.txt と digits.txt も，restore_ を付けた名前でバックアップとして載せる．
 Gist の ID は出力先の gist_id.txt に保存する．探索が完了したら，それを載せて終わる．
 """
 import argparse
@@ -21,6 +22,9 @@ import time
 from pathlib import Path
 
 FILE_NAME = "max_composite.md"
+# 再開に必要なファイルのバックアップ．Gist はファイル名順に並ぶので，進捗より後ろになる名前にする
+BACKUP_PREFIX = "restore_"
+BACKUP_FILES = ("checkpoint.txt", "digits.txt")
 STALE_SECONDS = 30 * 60  # 探索の実行中かを調べられない環境では，checkpoint.txt がこれより古ければ停止中とみなす
 
 
@@ -182,6 +186,17 @@ def render(directory, stopped=False):
     return "\n".join(out) + "\n", finished
 
 
+def gist_files(directory, text):
+    """Gist に載せるファイル (進捗とバックアップ)"""
+    files = {FILE_NAME: {"content": text}}
+    for name in BACKUP_FILES:
+        path = directory / name
+        content = path.read_text(encoding="utf-8") if path.exists() else ""
+        if content.strip():  # 空のファイルは載せられない
+            files[BACKUP_PREFIX + name] = {"content": content}
+    return files
+
+
 def call_api(method, endpoint, body):
     r = subprocess.run(["gh", "api", "-X", method, endpoint, "--input", "-"],
                        input=json.dumps(body), capture_output=True, text=True, timeout=60)
@@ -213,7 +228,7 @@ def main():
             sys.exit(f"エラー: {id_path} がすでにあります．--create を外してください")
         gist = call_api("POST", "gists", {
             "description": "最大素数大富豪合成数探索の進捗", "public": False,
-            "files": {FILE_NAME: {"content": text}}})
+            "files": gist_files(a.directory, text)})
         id_path.write_text(gist["id"] + "\n")
         print(gist["html_url"], flush=True)
         if a.once or finished:
@@ -226,7 +241,7 @@ def main():
     while True:
         try:
             text, finished = render(a.directory, a.stopped)
-            call_api("PATCH", f"gists/{gist_id}", {"files": {FILE_NAME: {"content": text}}})
+            call_api("PATCH", f"gists/{gist_id}", {"files": gist_files(a.directory, text)})
             print(format_date(time.time()), "更新", flush=True)
             if a.once or finished:
                 return

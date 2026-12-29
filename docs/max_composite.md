@@ -52,6 +52,7 @@ pkill -x max_composite                                        # 保存して停�
 ```
 
 - 山札全体以外のときは，`publish_progress.py` に出力先フォルダを，`run_max_composite.sh` に手札と出力先フォルダを渡します．
+- 再開に必要な `checkpoint.txt` と `digits.txt` も，`restore_checkpoint.txt`，`restore_digits.txt` という名前で一緒に載せます．出力先のファイルを失ったときは，これを `restore_` を除いた名前で出力先フォルダに置くと，最後に Gist を更新した時点から再開できます．`gist_id.txt` に Gist の ID (URL の末尾) を書いておくと，同じ Gist の更新を続けます．
 - Gist は，URL を知っている人なら誰でも見られます．
 - `run_max_composite.sh` は探索の出力を出力先フォルダの `log.txt` に追記します．これがあると，現在の位置を詳しく表示します．
 - 桁ごとの探索時間，今の桁の進捗と終了予定，今後の桁の粗い予想も載せます．終了予定は，止めずに動かし続けた場合のものです．
