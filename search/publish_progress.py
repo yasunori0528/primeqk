@@ -3,7 +3,7 @@
 
 使い方: publish_progress.py [出力先フォルダ] [--create] [--interval 分] [--once] [--stopped] [--dry-run]
   --create    Gist (URL を知っている人だけが見られる secret) を作る．最初の1回だけ付ける
-  --interval  更新の間隔 [分] (既定値 10)
+  --interval  更新の間隔 [分] (既定値 60)
   --once      1回だけ更新して終わる
   --stopped   探索が止まっているものとして表示する
   --dry-run   投稿せずに内容を表示する
@@ -13,6 +13,7 @@ Gist の ID は出力先の gist_id.txt に保存する．探索が完了した�
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -20,10 +21,12 @@ import time
 from pathlib import Path
 
 FILE_NAME = "max_composite.md"
-STALE_SECONDS = 30 * 60  # checkpoint.txt がこれより古ければ停止中とみなす
+STALE_SECONDS = 30 * 60  # 探索の実行中かを調べられない環境では，checkpoint.txt がこれより古ければ停止中とみなす
 
 
 def format_time(seconds):
+    if seconds >= 2 * 365 * 86400:
+        return f"約{seconds / (365 * 86400):.1f}年"
     m = int(seconds) // 60
     d, h, m = m // 1440, m // 60 % 24, m % 60
     return (f"{d}日" if d else "") + (f"{h}時間" if d or h else "") + f"{m}分"
@@ -31,6 +34,68 @@ def format_time(seconds):
 
 def format_date(t):
     return time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(t))
+
+
+def read_digits(directory):
+    """digits.txt (形式は search/max_composite.cpp の digit_record) を {桁数: 記録} で返す"""
+    try:
+        lines = (directory / "digits.txt").read_text().splitlines()
+    except OSError:
+        return {}
+    keys = ("start", "end", "start_sec", "end_sec", "estimate", "done")
+    return {int(f[0]): dict(zip(keys, map(float, f[1:]))) for f in map(str.split, lines)}
+
+
+def format_eta(t):
+    return "約" + time.strftime("%Y年", time.localtime(t)) if t - time.time() > 2 * 365 * 86400 else format_date(t)
+
+
+def render_digits(digits, d, last, seconds, running, finished):
+    """桁ごとの記録，今の桁の進捗，今後の予想を Markdown の行のリストで返す．last は最後に調べる可能性のある桁"""
+    out = ["", "## 桁ごとの探索時間", "", "| 素因数場 | 開始 | 終了 | 探索時間 |", "| --: | :-- | :-- | --: |"]
+    known = [k for k in sorted(digits) if k < d and digits[k]["end"] > 0]
+    first = known[0] if known else d
+    if first > 2:
+        sec = digits[first]["start_sec"] if first in digits else -1
+        out.append(f"| {first - 1}桁以下 | 記録なし | 記録なし | {'計' + format_time(sec) if sec >= 0 else '不明'} |")
+    for k in known:
+        r = digits[k]
+        start = format_date(r["start"]) if r["start"] > 0 else "不明"
+        used = format_time(r["end_sec"] - r["start_sec"]) if r["start_sec"] >= 0 else "不明"
+        out.append(f"| {k}桁 | {start} | {format_date(r['end'])} | {used} |")
+    if finished:
+        return out
+
+    r = digits.get(d)
+    out += ["", f"## 探索中の桁 ({d}桁)", ""]
+    if r is None:
+        return out + ["- 記録なし"]
+    out.append(f"- 開始: {format_date(r['start']) if r['start'] > 0 else '不明'}")
+    used = seconds - r["start_sec"] if r["start_sec"] >= 0 else None
+    out.append(f"- 経過時間 (停止中を除く): {format_time(used) if used is not None else '不明'}")
+    if r["estimate"] <= 0:
+        return out + ["- 進捗・終了予定: 計算中"]
+
+    # ある程度進んだら，見積もりより実際の速さを信用する
+    total = used / r["done"] if used and r["done"] >= 0.1 else r["estimate"]
+    rest = total * (1 - r["done"])
+    end = time.time() + rest
+    out += [f"- 進捗: {r['done'] * 100:.1f}%",
+            f"- 残り時間: {format_time(rest)}",
+            f"- 終了予定: {format_eta(end) if running else '停止中のため未定'}"]
+
+    prev = digits.get(d - 1)
+    if last <= d or prev is None or prev["start_sec"] < 0 or prev["end_sec"] - prev["start_sec"] < 60:
+        return out
+    ratio = total / (prev["end_sec"] - prev["start_sec"])
+    out += ["", "## 今後の予想", "",
+            f"1桁増えるごとに {ratio:.1f}倍 ({d - 1}桁の実績と{d}桁の予想の比) になるとした粗い予想です．", "",
+            "| 素因数場 | 予想探索時間 | 終了予定 |", "| --: | --: | :-- |"]
+    for k in range(d + 1, last + 1):
+        total *= ratio
+        end += total
+        out.append(f"| {k}桁 | {format_time(total)} | {format_eta(end) if running else '停止中のため未定'} |")
+    return out
 
 
 def current_phase(directory, d):
@@ -46,13 +111,26 @@ def current_phase(directory, d):
     return None
 
 
+def is_running(directory, saved):
+    """探索が実行中か．探索は実行中ずっと lock をロックしている．
+    ロックを試すと探索の起動を邪魔しうるので，/proc/locks を読んで調べる"""
+    try:
+        inode = os.stat(directory / "lock").st_ino
+        locks = Path("/proc/locks").read_text().splitlines()
+    except OSError:
+        return time.time() - saved <= STALE_SECONDS
+    # 例: "1: FLOCK  ADVISORY  WRITE 389 08:20:12345 0 EOF"
+    return any(f[1] == "FLOCK" and f[5].split(":")[-1] == str(inode)
+               for f in map(str.split, locks) if len(f) >= 6)
+
+
 def render(directory, stopped=False):
     """(Markdown，探索が完了したか) を返す"""
     path = directory / "checkpoint.txt"
     saved = path.stat().st_mtime
     lines = path.read_text(encoding="utf-8").splitlines()
     version, cards = lines[0].split()
-    if version != "primeqk-max-composite-1":
+    if version not in ("primeqk-max-composite-1", "primeqk-max-composite-2"):
         raise ValueError(f"{path} の形式に対応していません")
     d, unit, pos, seconds, n = lines[1].split()
     d = int(d)
@@ -63,7 +141,7 @@ def render(directory, stopped=False):
     finished = d >= digits or (best is not None and int(best.split("=")[0]) >= 10 ** (digits - d))
     if finished:
         state = "完了 (全体での最大が確定)"
-    elif stopped or time.time() - saved > STALE_SECONDS:
+    elif stopped or not is_running(directory, saved):
         state = "停止中"
     else:
         state = "探索中"
@@ -88,6 +166,11 @@ def render(directory, stopped=False):
         "```",
         best or "なし",
         "```",
+    ]
+    # 今の最大のままなら必要な桁数．探索プログラムは19桁まで
+    last = min(19, digits - 1, digits - len(best.split("=")[0]) if best else digits)
+    out += render_digits(read_digits(directory), d, last, float(seconds), state == "探索中", finished)
+    out += [
         "",
         "## 更新履歴",
         "",
@@ -111,7 +194,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("directory", nargs="?", type=Path, default=Path("work/max_composite/deck"))
     p.add_argument("--create", action="store_true")
-    p.add_argument("--interval", type=float, default=10)
+    p.add_argument("--interval", type=float, default=60)
     p.add_argument("--once", action="store_true")
     p.add_argument("--stopped", action="store_true")
     p.add_argument("--dry-run", action="store_true")

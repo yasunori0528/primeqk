@@ -42,11 +42,14 @@ int main(int argc, char **argv) {
 		max_composite_search::result best;
 		for (int d = 2; d < digit; d++) {
 			expected[d] = max(expected[d], expected[d - 1]);
-			max_composite_search search(hand(hs), d);
+			//分割の段数を変えながら，範囲をランダムに区切って調べる
+			max_composite_search search(hand(hs), d, pow(10, rnd() % 7));
 			for (int i = 0; i < search.small_units(); i++) {
-				uint64_t size = search.small_size(i), mid = size / 3;
-				search.search_small(i, 0, mid, best);
-				search.search_small(i, mid, size, best);
+				uint64_t size = search.small_size(i);
+				vector<uint64_t> cut = {0, size};
+				for (int j = 0; j < 5; j++) cut.push_back(rnd() % (size + 1));
+				sort(cut.begin(), cut.end());
+				for (size_t j = 0; j + 1 < cut.size(); j++) search.search_small(i, cut[j], cut[j + 1], best);
 			}
 			uint64_t lo = search.large_begin(), hi = search.large_end(), mid = lo + (hi - lo) / 3;
 			search.search_large(lo, mid, best);

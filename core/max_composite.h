@@ -100,7 +100,8 @@ public:
         string s; //"91=7*13" の形
     };
 
-    max_composite_search(hand h_, int d_) : h(h_), d(d_) {
+    // work : small_width の範囲で調べる組み合わせの数の上限の目安
+    max_composite_search(hand h_, int d_, double work_ = 3e7) : h(h_), d(d_), work(work_) {
         max_d = h.max_natural().second;
         assert(2 <= d && d < max_d && d <= 19 && max_d <= 76);
 
@@ -134,10 +135,24 @@ public:
     const uint256 &upper_limit() const { return limit; }
 
     // 小さい素数 (d/2 桁以下) だけの積．unit ごとに 0 <= i < small_size(unit) を分割して調べる
+    // i は，選ぶ冪の番号を先頭から何段か並べたもの．計算量の多い unit ほど段数を増やして細かく分ける
     int small_units() const { return units.size(); }
     uint64_t small_size(int unit) const {
-        const vector<int> &u = units[unit];
-        return u.size() == 1 ? 1 : terms[u[1]].size();
+        uint64_t r = 1;
+        for(int k = 0; k < split_depth(unit); k++) r *= terms[units[unit][k + 1]].size();
+        return r;
+    }
+
+    // 一度に調べる i の個数の目安
+    uint64_t small_width(int unit) const {
+        return max(1.0, min(work / rest_work(unit, split_depth(unit)), 1e18));
+    }
+
+    // 先頭の1段だけで表した位置 (以前の checkpoint.txt の形式) を i に直す
+    uint64_t small_position(int unit, uint64_t first) const {
+        if(units[unit].size() == 1) return first;
+        uint64_t size = terms[units[unit][1]].size();
+        return size == 0 ? 0 : first * (small_size(unit) / size);
     }
 
     void search_small(int unit, uint64_t lo, uint64_t hi, result &best) const {
@@ -156,8 +171,9 @@ public:
             st.rest_min[k] = st.rest_min[k + 1] * a[0];
             st.rest_max[k] = st.rest_max[k + 1] * a.back();
         }
-        if(st.n == 1) small_sub(st, 0, 0, 1, uint256(1), 1, 0, best);
-        else small_sub(st, 0, lo, hi, uint256(1), 1, 0, best);
+        st.stride.assign(split_depth(unit), 1);
+        for(int k = int(st.stride.size()) - 2; k >= 0; k--) st.stride[k] = st.stride[k + 1] * terms[st.digits[k + 1]].size();
+        if(lo < hi) small_sub(st, 0, lo, hi, uint256(1), 1, 0, best);
     }
 
     // 大きい素数 (d/2+1 桁以上) を1つだけ使うもの
@@ -210,6 +226,7 @@ private:
         vector<int> digits;
         vector<size_t> index;
         vector<double> rest_min, rest_max; //残りの積の最小と最大
+        vector<uint64_t> stride; //分割する段について，番号を1進めたときの位置の差
     };
 
     // 大きい素数 p の使い方 : p^a (指数の書き方 e) と，素因数場が rest 桁の積
@@ -221,6 +238,7 @@ private:
 
     hand h;
     int d, max_d;
+    double work;
     uint256 limit;
     double limit_f;
     int cap[10], joker;
@@ -230,6 +248,21 @@ private:
     vector<table_type> rests; //rests[i] : 小さい素数の積で i 桁のもの (大きい素数に掛ける)
     vector<vector<int>> units;
     vector<uint32_t> sieve_primes;
+
+    // 先頭の depth 段を決めたあとの組み合わせの数の上限
+    double rest_work(int unit, int depth) const {
+        const vector<int> &u = units[unit];
+        double r = max<size_t>(1, terms[u[0]].size());
+        for(int k = depth; k + 1 < int(u.size()); k++) r *= max<size_t>(1, terms[u[k + 1]].size());
+        return r;
+    }
+
+    // 位置を表すのに使う段数．最後に選ぶもの (u[0]) は分割しない
+    int split_depth(int unit) const {
+        int n = int(units[unit].size()) - 1, k = min(n, 1);
+        while(k < n && rest_work(unit, k) > work) k++;
+        return k;
+    }
 
     static uint64_t power10(int n) {
         uint64_t r = 1;
@@ -335,12 +368,14 @@ private:
         if(hand(h).pqkable(t)) best = {val, t};
     }
 
-    void small_sub(small_state &st, int k, size_t lo, size_t hi, const uint256 &val, double f, uint64_t cnt, result &best) const {
+    // k 段目以降を調べる．[lo, hi) は分割する段だけで使う，残りの段の位置の範囲
+    void small_sub(small_state &st, int k, uint64_t lo, uint64_t hi, const uint256 &val, double f, uint64_t cnt, result &best) const {
         const table_type &t = terms[st.digits[k]];
         double best_f = best.val.to_double() * (1 - EPS);
 
         if(k == st.n - 1) {
-            for(int j = 0; j < k; j++) if(st.digits[j] == st.digits[k]) lo = max(lo, st.index[j]);
+            lo = 0;
+            for(int j = 0; j < k; j++) if(st.digits[j] == st.digits[k]) lo = max<size_t>(lo, st.index[j]);
             lo = max<size_t>(lo, lower_bound(t.approx.begin(), t.approx.end(), best_f / f) - t.approx.begin());
             for(size_t i = lo; i < t.size() && f * t.approx[i] <= limit_f; i++) {
                 uint256 next = val * t.items[i].val;
@@ -352,9 +387,20 @@ private:
             return;
         }
 
+        bool split = k < int(st.stride.size());
+        uint64_t stride = split ? st.stride[k] : 1;
+        uint64_t first = 0, last = t.size() - 1, first_lo = 0, last_hi = stride;
+        if(split) {
+            first = lo / stride;
+            first_lo = lo % stride;
+            last = (hi - 1) / stride;
+            last_hi = (hi - 1) % stride + 1;
+        }
+        lo = first;
+        hi = min<uint64_t>(last + 1, t.size());
+
         //同じ桁数の冪は昇順に選び，重複を防ぐ
-        for(int j = 0; j < k; j++) if(st.digits[j] == st.digits[k]) lo = max(lo, st.index[j]);
-        hi = min(hi, t.size());
+        for(int j = 0; j < k; j++) if(st.digits[j] == st.digits[k]) lo = max<size_t>(lo, st.index[j]);
         lo = max<size_t>(lo, lower_bound(t.approx.begin(), t.approx.end(), best_f / f / st.rest_max[k]) - t.approx.begin());
         for(size_t i = lo; i < hi; i++) {
             double g = f * t.approx[i];
@@ -362,7 +408,7 @@ private:
             uint64_t next_cnt = cnt + t.items[i].cnt;
             if(!possible(next_cnt)) continue;
             st.index[k] = i;
-            small_sub(st, k + 1, 0, SIZE_MAX, val * t.items[i].val, g, next_cnt, best);
+            small_sub(st, k + 1, i == first ? first_lo : 0, i == last ? last_hi : stride, val * t.items[i].val, g, next_cnt, best);
         }
     }
 
