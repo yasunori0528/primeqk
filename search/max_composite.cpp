@@ -216,7 +216,7 @@ int main(int argc, char **argv) {
 	hand h(cards);
 	int max_d = h.max_natural().second;
 	if (max_d < 3) fail("手札が少なすぎます");
-	if (max_d > 76) fail("手札が多すぎます (76桁まで)");
+	if (max_d > 73) fail("手札が多すぎます (73桁まで)");
 
 	filesystem::path dir = argc > 2 ? filesystem::path(argv[2]) : filesystem::path("work/max_composite") / (is_deck ? "deck" : cards);
 	filesystem::create_directories(dir);
@@ -230,7 +230,7 @@ int main(int argc, char **argv) {
 	if (!now.records.empty()) {
 		string s = now.records.back();
 		best.s = s.substr(s.find(' ') + 1);
-		best.val = uint256::from_str(best.s.substr(0, best.s.find('=')));
+		best.val = fixed_decimal::from_str(best.s.substr(0, best.s.find('=')));
 	}
 
 	signal(SIGINT, on_signal);
@@ -279,7 +279,7 @@ int main(int argc, char **argv) {
 						next = hi;
 					}
 					if (lo >= hi) break;
-					uint256 before = r.val;
+					fixed_decimal before = r.val;
 					double start = elapsed();
 					f(lo, hi, r);
 					double used = elapsed() - start;
@@ -329,8 +329,8 @@ int main(int argc, char **argv) {
 	bool finished = false;
 	while (!stop_requested) {
 		//素因数場が d 桁以上のものは 10^(max_d-d) 未満
-		uint256 limit = 1;
-		for (int i = 0; i < max_d - now.d; i++) limit = limit * uint256(10);
+		fixed_decimal limit = 1;
+		for (int i = 0; i < max_d - now.d; i++) limit = limit * fixed_decimal(10);
 		if (now.d >= max_d || !(best.val < limit)) {
 			finished = true;
 			break;

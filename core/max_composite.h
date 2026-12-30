@@ -1,80 +1,102 @@
 #include "head.h"
 
-// 手札から出せる最大の合成数を，素因数場の桁数 d を固定して探す．(search_composite.h が必要．128bit整数を使うのでMSVC不可)
+// 手札から出せる最大の合成数を，素因数場の桁数 d を固定して探す．(search_composite.h が必要)
 //
 // 素因数場が d 桁なら合成数は (手札の桁数 - d) 桁以下なので，d を小さい順に調べていき，
 // 見つかった最大値が次の d の上限以上になれば，それが全体での最大だとわかる．
 
-// 256bit符号なし整数．10^77 未満の値だけを扱う
-struct uint256 {
-    uint64_t v[4] = {0, 0, 0, 0};
+// 10^9 進の固定長の符号なし整数 (下の桁から8つ)．10^72 未満の値だけを扱う
+// 10進の数字を割り算なしで取り出せるので，数字の個数を速く数えられる
+const uint32_t DEC_BASE = 1000000000;
+const int DEC_LIMBS = 8;
+struct fixed_decimal {
+    uint32_t v[DEC_LIMBS] = {};
 
-    uint256(uint64_t x = 0) { v[0] = x; }
+    fixed_decimal(uint64_t x = 0) {
+        for(int i = 0; x > 0; i++) {
+            v[i] = x % DEC_BASE;
+            x /= DEC_BASE;
+        }
+    }
 
-    bool operator<(const uint256 &y) const {
-        for(int i = 3; i >= 0; i--) if(v[i] != y.v[i]) return v[i] < y.v[i];
+    bool operator<(const fixed_decimal &y) const {
+        for(int i = DEC_LIMBS - 1; i >= 0; i--) if(v[i] != y.v[i]) return v[i] < y.v[i];
         return false;
     }
 
-    uint256 operator*(const uint256 &y) const {
-        uint256 r;
-        for(int i = 0; i < 4; i++) {
-            if(v[i] == 0) continue;
-            uint64_t carry = 0;
-            for(int j = 0; i + j < 4; j++) {
-                unsigned __int128 t = (unsigned __int128)v[i] * y.v[j] + r.v[i + j] + carry;
-                r.v[i + j] = t;
-                carry = t >> 64;
-            }
+    // 0 でない一番上の桁 (10^9 進) までの個数
+    int size() const {
+        int n = DEC_LIMBS;
+        while(n > 0 && v[n - 1] == 0) n--;
+        return n;
+    }
+
+    // 10進の桁数 (0 は 0桁)
+    int digits() const {
+        int n = size();
+        if(n == 0) return 0;
+        int k = 1;
+        for(uint32_t p = 10; k < 9 && v[n - 1] >= p; p *= 10) k++;
+        return (n - 1) * 9 + k;
+    }
+
+    // 積が 10^72 未満になるときだけ使う
+    fixed_decimal operator*(const fixed_decimal &y) const {
+        fixed_decimal r;
+        int n = size(), m = y.size();
+        uint64_t carry = 0;
+        for(int k = 0; k < n + m && k < DEC_LIMBS; k++) {
+            uint64_t s = carry; //8個の積 (各 10^18 未満) と繰り上がりの和は 2^64 未満
+            for(int i = max(0, k - m + 1); i <= min(k, n - 1); i++) s += uint64_t(v[i]) * y.v[k - i];
+            r.v[k] = s % DEC_BASE;
+            carry = s / DEC_BASE;
         }
         return r;
     }
 
-    // m で割り，余りを返す
-    uint64_t divide(uint64_t m) {
-        uint64_t r = 0;
-        for(int i = 3; i >= 0; i--) {
-            if(r == 0 && v[i] < m) {
-                r = v[i];
-                v[i] = 0;
-                continue;
-            }
-#ifdef __x86_64__
-            uint64_t q;
-            __asm__("divq %4" : "=a"(q), "=d"(r) : "a"(v[i]), "d"(r), "r"(m) : "cc");
-            v[i] = q;
-#else
-            unsigned __int128 t = ((unsigned __int128)r << 64) | v[i];
-            v[i] = t / m;
-            r = t % m;
-#endif
+    // 10^18 未満の x を掛ける．積が 10^72 未満になるときだけ使う
+    fixed_decimal mul_small(uint64_t x) const {
+        uint64_t x0 = x % DEC_BASE, x1 = x / DEC_BASE;
+        fixed_decimal r;
+        int n = size();
+        uint64_t carry = 0;
+        for(int k = 0; k < n + 2 && k < DEC_LIMBS; k++) {
+            uint64_t s = carry;
+            if(k < n) s += uint64_t(v[k]) * x0;
+            if(k >= 1 && k <= n) s += uint64_t(v[k - 1]) * x1;
+            r.v[k] = s % DEC_BASE;
+            carry = s / DEC_BASE;
         }
         return r;
     }
 
-    bool is_zero() const { return !(v[0] | v[1] | v[2] | v[3]); }
+    bool is_zero() const { return size() == 0; }
 
+    // 上の3つの桁 (27桁) から計算する．誤差は double の丸め1回分程度
     double to_double() const {
-        return ((v[3] * 0x1p64 + v[2]) * 0x1p64 + v[1]) * 0x1p64 + v[0];
+        int n = size();
+        long double r = 0;
+        for(int i = n - 1; i >= max(0, n - 3); i--) r = r * DEC_BASE + v[i];
+        for(int i = n - 3; i > 0; i--) r *= DEC_BASE;
+        return (double)r;
     }
 
     string to_str() const {
-        uint256 x = *this;
-        string s;
-        while(!x.is_zero()) s.push_back('0' + x.divide(10));
-        reverse(s.begin(), s.end());
-        return s.empty() ? "0" : s;
+        int n = size();
+        if(n == 0) return "0";
+        string s = to_string(v[n - 1]);
+        for(int i = n - 2; i >= 0; i--) {
+            string t = to_string(v[i]);
+            s += string(9 - t.size(), '0') + t;
+        }
+        return s;
     }
 
-    static uint256 from_str(const string &s) {
-        uint256 x;
-        for(char c : s) {
-            x = x * uint256(10);
-            uint64_t carry = c - '0';
-            for(int i = 0; i < 4 && carry; i++) {
-                x.v[i] += carry;
-                carry = x.v[i] < carry;
-            }
+    static fixed_decimal from_str(const string &s) {
+        fixed_decimal x;
+        for(int i = 0, end = s.size(); end > 0; i++, end -= 9) {
+            int begin = max(0, end - 9);
+            x.v[i] = stoul(s.substr(begin, end - begin));
         }
         return x;
     }
@@ -96,18 +118,22 @@ uint64_t digit_count(const string &s) {
 class max_composite_search {
 public:
     struct result {
-        uint256 val;
+        fixed_decimal val;
         string s; //"91=7*13" の形
     };
 
     // work : small_width の範囲で調べる組み合わせの数の上限の目安
     max_composite_search(hand h_, int d_, double work_ = 3e7) : h(h_), d(d_), work(work_) {
         max_d = h.max_natural().second;
-        assert(2 <= d && d < max_d && d <= 19 && max_d <= 76);
+        assert(2 <= d && d < max_d && d <= 19 && max_d <= 73);
 
         limit = 1;
-        for(int i = 0; i < max_d - d; i++) limit = limit * uint256(10);
+        for(int i = 0; i < max_d - d; i++) limit = limit * fixed_decimal(10);
         limit_f = limit.to_double() * (1 + EPS);
+        for(int i = 0; i < 80; i++) {
+            p10[i] = stod("1e" + to_string(i));
+            p10_inv[i] = stod("1e-" + to_string(i));
+        }
 
         //数字 x を何個まで使えるか (Xを除く)
         for(int x = 0; x < 10; x++) cap[x] = h.count(x);
@@ -132,7 +158,7 @@ public:
     }
 
     // この桁数で出せる合成数は upper_limit() 未満
-    const uint256 &upper_limit() const { return limit; }
+    const fixed_decimal &upper_limit() const { return limit; }
 
     // 小さい素数 (d/2 桁以下) だけの積．unit ごとに 0 <= i < small_size(unit) を分割して調べる
     // i は，選ぶ冪の番号を先頭から何段か並べたもの．計算量の多い unit ほど段数を増やして細かく分ける
@@ -173,7 +199,7 @@ public:
         }
         st.stride.assign(split_depth(unit), 1);
         for(int k = int(st.stride.size()) - 2; k >= 0; k--) st.stride[k] = st.stride[k + 1] * terms[st.digits[k + 1]].size();
-        if(lo < hi) small_sub(st, 0, lo, hi, uint256(1), 1, 0, best);
+        if(lo < hi) small_sub(st, 0, lo, hi, fixed_decimal(1), 1, 0, best);
     }
 
     // 大きい素数 (d/2+1 桁以上) を1つだけ使うもの
@@ -196,12 +222,13 @@ public:
 
 private:
     static constexpr double EPS = 1e-9; //doubleで範囲を絞るときの余裕．最後は必ず正確に比べる
+    static constexpr double REL = 1e-13; //近似値 (double) の相対誤差の上限として使う値．実際は 10^-14 未満
     static constexpr uint64_t BLOCK = 1 << 18;
 
     // 冪や積の昇順の一覧
     struct table_type {
         struct item {
-            uint256 val;
+            fixed_decimal val;
             uint64_t cnt;
             string s;
         };
@@ -210,7 +237,7 @@ private:
 
         size_t size() const { return items.size(); }
         bool empty() const { return items.empty(); }
-        void add(const uint256 &val, const string &s) { items.push_back({val, digit_count(s), s}); }
+        void add(const fixed_decimal &val, const string &s) { items.push_back({val, digit_count(s), s}); }
         void finish() {
             sort(items.begin(), items.end(), [](const item &a, const item &b) {
                 if(a.val < b.val || b.val < a.val) return a.val < b.val;
@@ -239,8 +266,9 @@ private:
     hand h;
     int d, max_d;
     double work;
-    uint256 limit;
+    fixed_decimal limit;
     double limit_f;
+    double p10[80], p10_inv[80];
     int cap[10], joker;
     uint64_t table[1000];
     vector<vector<expression>> exp_list;
@@ -289,12 +317,12 @@ private:
             if(!is_prime_64(p)) continue;
             string p_str = to_string(p);
             if(!h.pqkable(p_str)) continue;
-            uint256 pa = 1;
+            fixed_decimal pa = 1;
             double pa_f = 1;
             for(int a = 1; a < int(exp_list.size()); a++) {
                 pa_f *= p;
                 if(pa_f > limit_f) break;
-                pa = pa * uint256(p);
+                pa = pa.mul_small(p);
                 if(!(pa < limit)) break;
                 for(const expression &e : exp_list[a]) {
                     int digits = p_str.size() + e.d;
@@ -309,17 +337,17 @@ private:
 
     void calc_rests() {
         rests.resize((d - 1) / 2 + 1);
-        rests[0].add(uint256(1), "");
+        rests[0].add(fixed_decimal(1), "");
         for(int i = 1; i < int(rests.size()); i++) {
             vector<vector<int>> list;
             vector<int> v;
             partitions(i, i, v, list);
-            for(const vector<int> &u : list) rest_sub(u, 0, 0, uint256(1), 1, "", rests[i]);
+            for(const vector<int> &u : list) rest_sub(u, 0, 0, fixed_decimal(1), 1, "", rests[i]);
         }
         for(table_type &t : rests) t.finish();
     }
 
-    void rest_sub(const vector<int> &u, size_t k, size_t start, const uint256 &val, double f, const string &s, table_type &out) {
+    void rest_sub(const vector<int> &u, size_t k, size_t start, const fixed_decimal &val, double f, const string &s, table_type &out) {
         if(k == u.size()) {
             if(val < limit) out.add(val, s);
             return;
@@ -345,31 +373,101 @@ private:
         return need <= joker;
     }
 
-    // val と，素因数場の数字の個数 cnt を合わせて possible か．下の桁から数え，だめなら途中でやめる
-    bool possible(uint256 val, uint64_t cnt) const {
-        while(true) {
-            uint64_t r = val.divide(1000000000000000000);
-            if(val.is_zero()) return possible(cnt + digit_count(r));
-            for(int i = 0; i < 6; i++) {
-                cnt += table[r % 1000];
-                r /= 1000;
-            }
-            if(!possible(cnt)) return false;
-        }
+    // 9桁 (先頭の 0 も数える) の数字の個数
+    uint64_t count9(uint32_t x) const {
+        return table[x % 1000] + table[x / 1000 % 1000] + table[x / 1000000];
     }
 
-    bool in_range(const uint256 &val, const result &best) const {
+    bool in_range(const fixed_decimal &val, const result &best) const {
         return best.val < val && val < limit;
     }
 
+    // a * t.items[i] (i = lo, lo+1, ...) のうち，窓に入り，数字の判定を通るものごとに pass(i, 積) を呼ぶ
+    // a0, a1 は a の下の2つの桁 (10^9 進)，get_a() は a を返す (必要になったときだけ呼ぶ)．
+    // f は a の近似値．cnt は素因数場の数字の個数．pass が false を返したらやめる
+    //
+    // ほとんどの積は数字の判定で落ちるので，安く求まる下位18桁 (10^9 進の下の2つ) と上位12桁 (近似値から) で先に判定し，
+    // 通ったものだけ残りの桁を下から計算する
+    template<typename G, typename F>
+    void scan(uint32_t a0, uint32_t a1, G get_a, double f, uint64_t cnt, const table_type &t, size_t lo, const result &best, F pass) const {
+        int best_digits = best.val.digits();
+        //窓に入る積は best より大きいので，下から full 個の桁 (10^9 進) は9桁すべてが数字
+        int full = max(0, best_digits - 1) / 9;
+        //積が30桁以上なら，下位18桁と上位12桁は重ならない
+        bool pre = best_digits >= 30;
+        int n = 0; //積の近似値の桁数 (i とともに増える)
+        for(size_t i = lo; i < t.size(); i++) {
+            double nf = f * t.approx[i];
+            if(nf > limit_f) break;
+            if(n == 0) {
+                int e;
+                frexp(nf, &e);
+                n = max(1, int((e - 1) * 0.30102999566398120));
+                while(n > 1 && nf < p10[n - 1]) n--;
+            }
+            const uint32_t *b = t.items[i].val.v;
+            uint64_t c = cnt + t.items[i].cnt;
+            uint32_t r[DEC_LIMBS];
+            uint64_t s = uint64_t(a0) * b[0];
+            r[0] = s % DEC_BASE;
+            s = s / DEC_BASE + uint64_t(a0) * b[1] + uint64_t(a1) * b[0];
+            r[1] = s % DEC_BASE;
+            uint64_t carry = s / DEC_BASE;
+            if(pre) {
+                uint64_t cc = c + count9(r[0]) + count9(r[1]);
+                while(n < 79 && nf >= p10[n]) n++;
+                //桁数と上位12桁が近似値の誤差で変わらないときだけ使う
+                if(n >= 30 && nf > p10[n - 1] * (1 + REL) && nf < p10[n] * (1 - REL)) {
+                    double x = nf * p10_inv[n - 12];
+                    uint64_t top = x;
+                    double frac = x - double(top);
+                    if(0.02 < frac && frac < 0.98) {
+                        cc += table[top % 1000] + table[top / 1000 % 1000] + table[top / 1000000 % 1000] + table[top / 1000000000];
+                    }
+                }
+                if(!possible(cc)) continue;
+            }
+
+            //残りの桁を下から計算し，必ず9桁ある桁は18桁ごとに判定する
+            const fixed_decimal &a = get_a();
+            int na = a.size(), nr = min(DEC_LIMBS, na + t.items[i].val.size());
+            bool ok = true;
+            for(int k = 0; k < nr; k++) {
+                if(k >= 2) {
+                    s = carry;
+                    for(int j = max(0, k - DEC_LIMBS + 1); j <= min(k, na - 1); j++) s += uint64_t(a.v[j]) * b[k - j];
+                    r[k] = s % DEC_BASE;
+                    carry = s / DEC_BASE;
+                }
+                if(k < full) {
+                    c += count9(r[k]);
+                    if(k % 2 == 1 && !possible(c)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if(!ok) continue;
+            int top = nr - 1;
+            while(top > 0 && r[top] == 0) top--;
+            for(int k = full; k < top; k++) c += count9(r[k]);
+            if(top >= full) c += digit_count(uint64_t(r[top]));
+            if(!possible(c)) continue;
+            fixed_decimal next;
+            for(int k = 0; k < nr; k++) next.v[k] = r[k];
+            if(!in_range(next, best)) continue;
+            if(!pass(i, next)) return;
+        }
+    }
+
     // 正確に判定し，出せるなら最大値を更新
-    void update(const uint256 &val, const string &s, result &best) const {
+    void update(const fixed_decimal &val, const string &s, result &best) const {
         string t = val.to_str() + "=" + s;
         if(hand(h).pqkable(t)) best = {val, t};
     }
 
     // k 段目以降を調べる．[lo, hi) は分割する段だけで使う，残りの段の位置の範囲
-    void small_sub(small_state &st, int k, uint64_t lo, uint64_t hi, const uint256 &val, double f, uint64_t cnt, result &best) const {
+    void small_sub(small_state &st, int k, uint64_t lo, uint64_t hi, const fixed_decimal &val, double f, uint64_t cnt, result &best) const {
         const table_type &t = terms[st.digits[k]];
         double best_f = best.val.to_double() * (1 - EPS);
 
@@ -377,13 +475,13 @@ private:
             lo = 0;
             for(int j = 0; j < k; j++) if(st.digits[j] == st.digits[k]) lo = max<size_t>(lo, st.index[j]);
             lo = max<size_t>(lo, lower_bound(t.approx.begin(), t.approx.end(), best_f / f) - t.approx.begin());
-            for(size_t i = lo; i < t.size() && f * t.approx[i] <= limit_f; i++) {
-                uint256 next = val * t.items[i].val;
-                if(!in_range(next, best) || !possible(next, cnt + t.items[i].cnt)) continue;
+            auto get_a = [&]() -> const fixed_decimal & { return val; };
+            scan(val.v[0], val.v[1], get_a, f, cnt, t, lo, best, [&](size_t i, const fixed_decimal &next) {
                 string s;
                 for(int j = 0; j < k; j++) s += terms[st.digits[j]].items[st.index[j]].s + "*";
                 update(next, s + t.items[i].s, best);
-            }
+                return true;
+            });
             return;
         }
 
@@ -457,26 +555,46 @@ private:
         uint64_t p_cnt = digit_count(p);
         if(!possible(p_cnt)) return;
 
-        uint256 pa = 1;
+        //p^a は，ほとんどの場合に前判定で使う下位18桁 (pl0, pl1) だけを計算し，全桁は必要になったときに計算する
+        uint64_t p0 = p % DEC_BASE, p1 = p / DEC_BASE;
+        uint32_t pl0 = 1, pl1 = 0;
+        fixed_decimal pa;
         double pa_f = 1;
-        int a = 0;
+        int a = 0, pa_a = -1; //pa は p^pa_a
+        auto get_pa = [&]() -> const fixed_decimal & {
+            if(pa_a != a) {
+                pa = 1;
+                for(int k = 0; k < a; k++) pa = pa.mul_small(p);
+                pa_a = a;
+            }
+            return pa;
+        };
+        bool prime_checked = false, composite = false;
         for(const shape &sh : list) {
             while(a < sh.a) {
                 pa_f *= p;
                 if(pa_f > limit_f) return;
-                pa = pa * uint256(p);
+                uint64_t s = pl0 * p0;
+                uint64_t s1 = s / DEC_BASE + pl0 * p1 + pl1 * p0;
+                pl0 = s % DEC_BASE;
+                pl1 = s1 % DEC_BASE;
                 a++;
             }
+            //pa_f の相対誤差は丸め a 回分 (a は70以下) で，REL より十分小さい
             const table_type &t = rests[sh.rest];
             double lo_f = best.val.to_double() * (1 - EPS) / pa_f;
             size_t i = t.size() == 1 ? 0 : lower_bound(t.approx.begin(), t.approx.end(), lo_f) - t.approx.begin();
-            for(; i < t.size() && pa_f * t.approx[i] <= limit_f; i++) {
-                uint256 val = pa * t.items[i].val;
-                if(!in_range(val, best) || !possible(val, p_cnt + sh.cnt + t.items[i].cnt)) continue;
-                if(!is_prime_64(p)) return;
-                string s = t.items[i].s + (sh.rest ? "*" : "") + to_string(p) + (sh.a > 1 ? "^" + sh.e : "");
+            scan(pl0, pl1, get_pa, pa_f, p_cnt + sh.cnt, t, i, best, [&](size_t j, const fixed_decimal &val) {
+                if(!prime_checked) {
+                    prime_checked = true;
+                    composite = !is_prime_64(p);
+                }
+                if(composite) return false;
+                string s = t.items[j].s + (sh.rest ? "*" : "") + to_string(p) + (sh.a > 1 ? "^" + sh.e : "");
                 update(val, s, best);
-            }
+                return true;
+            });
+            if(composite) return;
         }
     }
 };
