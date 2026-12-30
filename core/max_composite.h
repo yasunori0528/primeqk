@@ -226,25 +226,35 @@ private:
     static constexpr uint64_t BLOCK = 1 << 18;
 
     // 冪や積の昇順の一覧
+    // 表示用の文字列 ("12345^6" など) は項目ごとに string で持つとメモリが多いので，text に '\0' で区切って並べ，項目には位置だけを持つ
     struct table_type {
         struct item {
             fixed_decimal val;
             uint64_t cnt;
-            string s;
+            uint64_t pos; //文字列の text での位置
         };
         vector<item> items;
         vector<double> approx;
+        string text;
 
         size_t size() const { return items.size(); }
         bool empty() const { return items.empty(); }
-        void add(const fixed_decimal &val, const string &s) { items.push_back({val, digit_count(s), s}); }
+        const char *str(size_t i) const { return text.data() + items[i].pos; }
+        void add(const fixed_decimal &val, const string &s) {
+            items.push_back({val, digit_count(s), text.size()});
+            text += s;
+            text.push_back('\0');
+        }
         void finish() {
-            sort(items.begin(), items.end(), [](const item &a, const item &b) {
+            //値が同じなら文字列の順 (string の比較と同じ順)
+            sort(items.begin(), items.end(), [&](const item &a, const item &b) {
                 if(a.val < b.val || b.val < a.val) return a.val < b.val;
-                return a.s < b.s;
+                return strcmp(text.data() + a.pos, text.data() + b.pos) < 0;
             });
             items.shrink_to_fit();
-            for(const item &i : items) approx.push_back(i.val.to_double());
+            text.shrink_to_fit();
+            approx.resize(items.size());
+            for(size_t i = 0; i < items.size(); i++) approx[i] = items[i].val.to_double();
         }
     };
 
@@ -355,7 +365,7 @@ private:
         const table_type &t = terms[u[k]];
         for(size_t i = start; i < t.size(); i++) {
             if(f * t.approx[i] > limit_f) break;
-            string next = k == 0 ? t.items[i].s : s + "*" + t.items[i].s;
+            string next = k == 0 ? string(t.str(i)) : s + "*" + t.str(i);
             if(k > 0 && !h.pqkable(next)) continue;
             bool same = k + 1 < u.size() && u[k] == u[k + 1];
             rest_sub(u, k + 1, same ? i : 0, val * t.items[i].val, f * t.approx[i], next, out);
@@ -478,8 +488,8 @@ private:
             auto get_a = [&]() -> const fixed_decimal & { return val; };
             scan(val.v[0], val.v[1], get_a, f, cnt, t, lo, best, [&](size_t i, const fixed_decimal &next) {
                 string s;
-                for(int j = 0; j < k; j++) s += terms[st.digits[j]].items[st.index[j]].s + "*";
-                update(next, s + t.items[i].s, best);
+                for(int j = 0; j < k; j++) s += string(terms[st.digits[j]].str(st.index[j])) + "*";
+                update(next, s + t.str(i), best);
                 return true;
             });
             return;
@@ -590,7 +600,7 @@ private:
                     composite = !is_prime_64(p);
                 }
                 if(composite) return false;
-                string s = t.items[j].s + (sh.rest ? "*" : "") + to_string(p) + (sh.a > 1 ? "^" + sh.e : "");
+                string s = string(t.str(j)) + (sh.rest ? "*" : "") + to_string(p) + (sh.a > 1 ? "^" + sh.e : "");
                 update(val, s, best);
                 return true;
             });
