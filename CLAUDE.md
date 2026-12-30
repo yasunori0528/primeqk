@@ -43,7 +43,7 @@ Check `max_prime_list` against `test/data/max_prime_list.out` (the last line is 
 
 1. include `head.h`
 2. define the global `mt19937 engine`
-3. include the others once each, in this order: `time.h`, `math.h`, `miller_rabin.h`, `pollard_rho.h`, `trial_divition.h`, `card.h`, `hand.h`, `max_prime.h`, `min_prime.h`, `search_composite.h`, `max_composite.h` (only if used; needs `__int128`, so not MSVC)
+3. include the others once each, in this order: `time.h`, `math.h`, `miller_rabin.h`, `pollard_rho.h`, `trial_divition.h`, `card.h`, `hand.h`, `max_prime.h`, `min_prime.h`, `search_composite.h`, `max_composite.h` (only if used; it uses OpenMP and the libstdc++ parallel sort, so not MSVC)
 
 `engine` is shared by all threads: use it in parallel code only inside `#pragma omp critical(engine_access)`, and do not call `miller_rabin` there (it takes the same lock).
 

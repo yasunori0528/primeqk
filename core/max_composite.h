@@ -1,6 +1,11 @@
 #include "head.h"
+#include <omp.h>
+#include <parallel/algorithm>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
-// 手札から出せる最大の合成数を，素因数場の桁数 d を固定して探す．(search_composite.h が必要)
+// 手札から出せる最大の合成数を，素因数場の桁数 d を固定して探す．(search_composite.h が必要．表の構築に OpenMP と g++ の並列ソートを使う)
 //
 // 素因数場が d 桁なら合成数は (手札の桁数 - d) 桁以下なので，d を小さい順に調べていき，
 // 見つかった最大値が次の d の上限以上になれば，それが全体での最大だとわかる．
@@ -245,12 +250,35 @@ private:
             text += s;
             text.push_back('\0');
         }
+        // o の項目を後ろに足し，o を空にする
+        void append(table_type &o) {
+            uint64_t offset = text.size();
+            for(item &x : o.items) x.pos += offset;
+            items.insert(items.end(), o.items.begin(), o.items.end());
+            text += o.text;
+            o = table_type();
+#ifdef __GLIBC__
+            malloc_trim(0); //スレッドごとに確保して解放したメモリを OS に返し，構築時のメモリの山を下げる
+#endif
+        }
+        // parts をまとめる (parts は空になる)
+        void merge(vector<table_type *> parts) {
+            size_t n = 0, m = 0;
+            for(table_type *o : parts) {
+                n += o->items.size();
+                m += o->text.size();
+            }
+            items.reserve(items.size() + n);
+            text.reserve(text.size() + m);
+            for(table_type *o : parts) append(*o);
+        }
         void finish() {
-            //値が同じなら文字列の順 (string の比較と同じ順)
-            sort(items.begin(), items.end(), [&](const item &a, const item &b) {
+            //値が同じなら文字列の順 (string の比較と同じ順)．すべての項目の順が決まるので，結果は並べ替えの方法によらない
+            //並列ソートは，作業領域を使わない (メモリが増えない) クイックソートにする
+            __gnu_parallel::sort(items.begin(), items.end(), [&](const item &a, const item &b) {
                 if(a.val < b.val || b.val < a.val) return a.val < b.val;
                 return strcmp(text.data() + a.pos, text.data() + b.pos) < 0;
-            });
+            }, __gnu_parallel::balanced_quicksort_tag());
             items.shrink_to_fit();
             text.shrink_to_fit();
             approx.resize(items.size());
@@ -323,41 +351,81 @@ private:
 
     void calc_terms() {
         terms.resize(d + 1);
-        for(uint64_t p = 2; p < large_begin(); p++) {
-            if(!is_prime_64(p)) continue;
-            string p_str = to_string(p);
-            if(!h.pqkable(p_str)) continue;
-            fixed_decimal pa = 1;
-            double pa_f = 1;
-            for(int a = 1; a < int(exp_list.size()); a++) {
-                pa_f *= p;
-                if(pa_f > limit_f) break;
-                pa = pa.mul_small(p);
-                if(!(pa < limit)) break;
-                for(const expression &e : exp_list[a]) {
-                    int digits = p_str.size() + e.d;
-                    if(digits > d) continue;
-                    string s = a == 1 ? p_str : p_str + "^" + e.s;
-                    if(h.pqkable(s)) terms[digits].add(pa, s);
+        //end 未満の素数をエラトステネスの篩で求める．奇数だけを持ち，composite[i] は 2i+1 (i = 0 は 2 として使う)
+        uint64_t end = large_begin();
+        vector<bool> composite((end + 1) / 2);
+        for(uint64_t q = 3; q * q < end; q += 2) {
+            if(composite[q / 2]) continue;
+            for(uint64_t j = q * q; j < end; j += 2 * q) composite[j / 2] = true;
+        }
+        //素数ごとに独立なので，スレッドごとに作ってからまとめる
+        int threads = omp_get_max_threads();
+        vector<vector<table_type>> local(threads, vector<table_type>(d + 1));
+#pragma omp parallel num_threads(threads)
+        {
+            vector<table_type> &out = local[omp_get_thread_num()];
+            hand g = h;
+#pragma omp for schedule(dynamic, 1 << 12)
+            for(uint64_t i = 0; i < composite.size(); i++) {
+                if(i > 0 && composite[i]) continue;
+                uint64_t p = i == 0 ? 2 : 2 * i + 1;
+                string p_str = to_string(p);
+                if(!g.pqkable(p_str)) continue;
+                fixed_decimal pa = 1;
+                double pa_f = 1;
+                for(int a = 1; a < int(exp_list.size()); a++) {
+                    pa_f *= p;
+                    if(pa_f > limit_f) break;
+                    pa = pa.mul_small(p);
+                    if(!(pa < limit)) break;
+                    for(const expression &e : exp_list[a]) {
+                        int digits = p_str.size() + e.d;
+                        if(digits > d) continue;
+                        string s = a == 1 ? p_str : p_str + "^" + e.s;
+                        if(g.pqkable(s)) out[digits].add(pa, s);
+                    }
                 }
             }
         }
-        for(table_type &t : terms) t.finish();
+        for(int k = 0; k <= d; k++) {
+            vector<table_type *> parts;
+            for(auto &l : local) parts.push_back(&l[k]);
+            terms[k].merge(parts);
+            terms[k].finish();
+        }
     }
 
     void calc_rests() {
         rests.resize((d - 1) / 2 + 1);
         rests[0].add(fixed_decimal(1), "");
+        rests[0].finish();
+        int threads = omp_get_max_threads();
         for(int i = 1; i < int(rests.size()); i++) {
             vector<vector<int>> list;
             vector<int> v;
             partitions(i, i, v, list);
-            for(const vector<int> &u : list) rest_sub(u, 0, 0, fixed_decimal(1), 1, "", rests[i]);
+            //最初の項ごとに独立なので，スレッドごとに作ってからまとめる
+            vector<table_type> local(threads);
+            for(const vector<int> &u : list) {
+                const table_type &t = terms[u[0]];
+                size_t m = upper_bound(t.approx.begin(), t.approx.end(), limit_f) - t.approx.begin();
+                bool same = u.size() > 1 && u[0] == u[1];
+#pragma omp parallel num_threads(threads)
+                {
+                    hand g = h;
+#pragma omp for schedule(dynamic, 64)
+                    for(size_t j = 0; j < m; j++) rest_sub(g, u, 1, same ? j : 0, t.items[j].val, t.approx[j], t.str(j), local[omp_get_thread_num()]);
+                }
+            }
+            vector<table_type *> parts;
+            for(table_type &l : local) parts.push_back(&l);
+            rests[i].merge(parts);
+            rests[i].finish();
         }
-        for(table_type &t : rests) t.finish();
     }
 
-    void rest_sub(const vector<int> &u, size_t k, size_t start, const fixed_decimal &val, double f, const string &s, table_type &out) {
+    // 積を u[k] 桁, u[k+1] 桁, ... の項の順に選ぶ (val と s は選んだ分の積と文字列)
+    void rest_sub(hand &g, const vector<int> &u, size_t k, size_t start, const fixed_decimal &val, double f, const string &s, table_type &out) const {
         if(k == u.size()) {
             if(val < limit) out.add(val, s);
             return;
@@ -365,10 +433,10 @@ private:
         const table_type &t = terms[u[k]];
         for(size_t i = start; i < t.size(); i++) {
             if(f * t.approx[i] > limit_f) break;
-            string next = k == 0 ? string(t.str(i)) : s + "*" + t.str(i);
-            if(k > 0 && !h.pqkable(next)) continue;
+            string next = s + "*" + t.str(i);
+            if(!g.pqkable(next)) continue;
             bool same = k + 1 < u.size() && u[k] == u[k + 1];
-            rest_sub(u, k + 1, same ? i : 0, val * t.items[i].val, f * t.approx[i], next, out);
+            rest_sub(g, u, k + 1, same ? i : 0, val * t.items[i].val, f * t.approx[i], next, out);
         }
     }
 

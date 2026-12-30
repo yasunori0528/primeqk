@@ -43,7 +43,7 @@ add_primeqk_program(max_prime_list test/max_prime_list.cpp)
 add_primeqk_program(test_search_composite test/test_search_composite.cpp)
 add_primeqk_program(search_composite search/search_composite.cpp)
 
-# 128bit整数を使うプログラム (MSVCでは使えない)
+# g++ (libstdc++) の並列ソートを使うプログラム (MSVCでは使えない)
 if(NOT MSVC)
     add_primeqk_program(test_max_composite test/test_max_composite.cpp)
     add_primeqk_program(max_composite search/max_composite.cpp)
