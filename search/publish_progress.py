@@ -28,9 +28,19 @@ BACKUP_FILES = ("checkpoint.txt", "digits.txt")
 STALE_SECONDS = 30 * 60  # 探索の実行中かを調べられない環境では，checkpoint.txt がこれより古ければ停止中とみなす
 
 
+YEAR = 365 * 86400
+MAX_PROGRAM_DIGITS = 19  # 探索プログラムが調べられる素因数場の桁数の上限
+
+
+def format_years(y):
+    """年数 (整数) を表す文字列．大きすぎるものは指数で書く"""
+    return f"{y:,}" if y < 10 ** 8 else f"{y:.2e}".replace("e+", "×10^")
+
+
 def format_time(seconds):
-    if seconds >= 2 * 365 * 86400:
-        return f"約{seconds / (365 * 86400):.1f}年"
+    if seconds >= YEAR:
+        y = int(seconds // YEAR)
+        return f"{format_years(y)}年" + (f"{int(seconds % YEAR) // 86400}日" if y < 100 else "")
     m = int(seconds) // 60
     d, h, m = m // 1440, m // 60 % 24, m % 60
     return (f"{d}日" if d else "") + (f"{h}時間" if d or h else "") + f"{m}分"
@@ -51,11 +61,16 @@ def read_digits(directory):
 
 
 def format_eta(t):
-    return "約" + time.strftime("%Y年", time.localtime(t)) if t - time.time() > 2 * 365 * 86400 else format_date(t)
+    """終了予定．日時で表せないほど先なら年だけ書く"""
+    try:
+        return format_date(t)
+    except (OverflowError, ValueError, OSError):
+        return format_years(int(1970 + t / (365.2425 * 86400))) + "年"
 
 
 def render_digits(digits, d, last, seconds, running, finished):
-    """桁ごとの記録，今の桁の進捗，今後の予想を Markdown の行のリストで返す．last は最後に調べる可能性のある桁"""
+    """桁ごとの記録，今の桁の進捗，今後の予想を Markdown の行のリストで返す．
+    last は，これ以上大きい合成数が見つからなかった場合に，今の最大が全体での最大だと確定するまでに調べる桁"""
     out = ["", "## 桁ごとの探索時間", "", "| 素因数場 | 開始 | 終了 | 探索時間 |", "| --: | :-- | :-- | --: |"]
     known = [k for k in sorted(digits) if k < d and digits[k]["end"] > 0]
     first = known[0] if known else d
@@ -93,12 +108,15 @@ def render_digits(digits, d, last, seconds, running, finished):
         return out
     ratio = total / (prev["end_sec"] - prev["start_sec"])
     out += ["", "## 今後の予想", "",
+            f"これ以上大きい合成数が見つからなかった場合，今の最大が全体での最大だと確定するには，素因数場が{last}桁まで調べる必要があります．"
             f"1桁増えるごとに {ratio:.1f}倍 ({d - 1}桁の実績と{d}桁の予想の比) になるとした粗い予想です．", "",
             "| 素因数場 | 予想探索時間 | 終了予定 |", "| --: | --: | :-- |"]
     for k in range(d + 1, last + 1):
         total *= ratio
         end += total
         out.append(f"| {k}桁 | {format_time(total)} | {format_eta(end) if running else '停止中のため未定'} |")
+    if last > MAX_PROGRAM_DIGITS:
+        out += ["", f"今の探索プログラムは{MAX_PROGRAM_DIGITS}桁までしか調べられないので，{MAX_PROGRAM_DIGITS + 1}桁以上は仮に調べた場合の予想です．"]
     return out
 
 
@@ -171,8 +189,8 @@ def render(directory, stopped=False):
         best or "なし",
         "```",
     ]
-    # 今の最大のままなら必要な桁数．探索プログラムは19桁まで
-    last = min(19, digits - 1, digits - len(best.split("=")[0]) if best else digits)
+    # 今の最大のままなら，素因数場がこの桁数まで調べると確定する
+    last = digits - len(best.split("=")[0]) if best else digits - 1
     out += render_digits(read_digits(directory), d, last, float(seconds), state == "探索中", finished)
     out += [
         "",
