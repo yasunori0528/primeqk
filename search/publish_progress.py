@@ -30,6 +30,7 @@ STALE_SECONDS = 30 * 60  # 探索の実行中かを調べられない環境で�
 
 YEAR = 365 * 86400
 MAX_PROGRAM_DIGITS = 19  # 探索プログラムが調べられる素因数場の桁数の上限
+RUN_START_TOLERANCE = 600  # log.txt の時刻は 0.1時間 (6分) 単位なので，起動した時点をこれだけ早めにみなす
 
 
 def format_years(y):
@@ -68,9 +69,10 @@ def format_eta(t):
         return format_years(int(1970 + t / (365.2425 * 86400))) + "年"
 
 
-def render_digits(digits, d, last, seconds, running, finished):
+def render_digits(digits, d, last, seconds, running, finished, run_start=None):
     """桁ごとの記録，今の桁の進捗，今後の予想を Markdown の行のリストで返す．
-    last は，これ以上大きい合成数が見つからなかった場合に，今の最大が全体での最大だと確定するまでに調べる桁"""
+    last は，これ以上大きい合成数が見つからなかった場合に，今の最大が全体での最大だと確定するまでに調べる桁．
+    run_start は，探索を今回起動した時点の探索時間の合計 [秒] (不明なら None)"""
     out = ["", "## 桁ごとの探索時間", "", "| 素因数場 | 開始 | 終了 | 探索時間 |", "| --: | :-- | :-- | --: |"]
     known = [k for k in sorted(digits) if k < d and digits[k]["end"] > 0]
     first = known[0] if known else d
@@ -95,8 +97,12 @@ def render_digits(digits, d, last, seconds, running, finished):
     if r["estimate"] <= 0:
         return out + ["- 進捗・終了予定: 計算中"]
 
-    # ある程度進んだら，見積もりより実際の速さを信用する
-    total = used / r["done"] if used and r["done"] >= 0.1 else r["estimate"]
+    # ある程度進んだら，見積もりより実際の速さを信用する．
+    # ただし，この桁の途中で再開したときは，前の起動とプログラムの速さが違いうるので，再開時に測り直した見積もりを使う
+    # 1桁ごとの倍率は，前の桁の実績と同じく，経過時間から求めた速さで比べる
+    started_in_run = run_start is None or r["start_sec"] >= run_start - RUN_START_TOLERANCE
+    pace = used / r["done"] if used and r["done"] >= 0.1 else r["estimate"]
+    total = pace if started_in_run else r["estimate"]
     rest = total * (1 - r["done"])
     end = time.time() + rest
     out += [f"- 進捗: {r['done'] * 100:.1f}%",
@@ -106,7 +112,7 @@ def render_digits(digits, d, last, seconds, running, finished):
     prev = digits.get(d - 1)
     if last <= d or prev is None or prev["start_sec"] < 0 or prev["end_sec"] - prev["start_sec"] < 60:
         return out
-    ratio = total / (prev["end_sec"] - prev["start_sec"])
+    ratio = pace / (prev["end_sec"] - prev["start_sec"])
     out += ["", "## 今後の予想", "",
             f"これ以上大きい合成数が見つからなかった場合，今の最大が全体での最大だと確定するには，素因数場が{last}桁まで調べる必要があります．"
             f"1桁増えるごとに {ratio:.1f}倍 ({d - 1}桁の実績と{d}桁の予想の比) になるとした粗い予想です．", "",
@@ -130,6 +136,23 @@ def current_phase(directory, d):
         m = re.fullmatch(r"\[.*?\] 素因数場 (\d+)桁: (.*\d+/\d+)", line)
         if m:
             return m[2] if int(m[1]) == d else None
+    return None
+
+
+def run_start_seconds(directory):
+    """log.txt から，探索を最後に起動した時点の探索時間の合計 [秒] を読む (わからなければ None)．
+    起動すると「手札 ...」の行を書き，その後の最初の「[... 時間] ...」の行の時刻が，起動した時点の探索時間の合計になる"""
+    try:
+        lines = (directory / "log.txt").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    starts = [i for i, line in enumerate(lines) if line.startswith("手札 ")]
+    if not starts:
+        return None
+    for line in lines[starts[-1] + 1:]:
+        m = re.match(r"\[([\d.]+)(秒|分|時間)\]", line)
+        if m:
+            return float(m[1]) * {"秒": 1, "分": 60, "時間": 3600}[m[2]]
     return None
 
 
@@ -191,7 +214,7 @@ def render(directory, stopped=False):
     ]
     # 今の最大のままなら，素因数場がこの桁数まで調べると確定する
     last = digits - len(best.split("=")[0]) if best else digits - 1
-    out += render_digits(read_digits(directory), d, last, float(seconds), state == "探索中", finished)
+    out += render_digits(read_digits(directory), d, last, float(seconds), state == "探索中", finished, run_start_seconds(directory))
     out += [
         "",
         "## 更新履歴",
