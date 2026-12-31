@@ -146,6 +146,12 @@ public:
         cap[2] += h.count(12);
         cap[3] += h.count(13);
         joker = h.count(14);
+        for(int x = 0; x < 10; x++) {
+            if(x == 1) continue;
+            uint64_t b = 2048 - cap[x];
+            if(x % 2 == 0) bias_even += b << (x / 2 * 12);
+            else bias_odd += b << ((x - 1) / 2 * 12);
+        }
 
         for(int i = 0; i < 1000; i++) {
             table[i] = uint64_t(1) << (i % 10 * COUNT_WIDTH);
@@ -308,6 +314,12 @@ private:
     double limit_f;
     double p10[80], p10_inv[80];
     int cap[10], joker;
+    //possible で使う．数字 x の個数は 6x bit目からの欄にあり，x が偶数なら 12(x/2) bit目，奇数 (3,5,7,9) なら 6 bit ずらして 12((x-1)/2) bit目からの欄に置く
+    static constexpr uint64_t LANE_EVEN = 0x3F03F03F03F03Full; //x = 0,2,4,6,8
+    static constexpr uint64_t LANE_ODD = 0x3F03F03F03F000ull; //x = 3,5,7,9 (1 を除く)
+    static constexpr uint64_t LANE_ONE = 0x001001001001001ull;
+    static constexpr uint64_t LANE_SUM = 0x001001001001001ull;
+    uint64_t bias_even = 0, bias_odd = 0; //欄ごとに 2048 - cap[x] (欄の 11 bit目は，個数が cap[x] 以上なら立つ)
     uint64_t table[1000];
     vector<vector<expression>> exp_list;
     vector<table_type> terms; //terms[i] : 小さい素数の冪で i 桁のもの
@@ -442,13 +454,11 @@ private:
 
     // 数字の個数だけを見て，出せないと確定するなら false
     bool possible(uint64_t cnt) const {
-        int need = 0; //0,2~9 で足りない分はXが1枚ずつ必要
-        for(int x = 0; x < 10; x++) {
-            if(x == 1) continue;
-            int c = cnt >> (x * COUNT_WIDTH) & 63;
-            if(c > cap[x]) need += c - cap[x];
-        }
-        return need <= joker;
+        //0,2~9 で足りない分はXが1枚ずつ必要．数字を偶数と奇数に分けて12bit ずつの欄に置き，分岐なしで足りない分の合計を求める
+        uint64_t even = (cnt & LANE_EVEN) + bias_even, odd = ((cnt >> COUNT_WIDTH) & LANE_ODD) + bias_odd;
+        uint64_t over_e = (even >> 11 & LANE_ONE) * 0x7FF, over_o = (odd >> 11 & LANE_ONE) * 0x7FF;
+        uint64_t need = ((even & over_e) + (odd & over_o)) * LANE_SUM >> 48 & 0xFFF;
+        return int(need) <= joker;
     }
 
     // 9桁 (先頭の 0 も数える) の数字の個数
@@ -463,12 +473,12 @@ private:
     // a * t.items[i] (i = lo, lo+1, ...) のうち，窓に入り，数字の判定を通るものごとに pass(i, 積) を呼ぶ
     // a0, a1 は a の下の2つの桁 (10^9 進)，get_a() は a を返す (必要になったときだけ呼ぶ)．
     // f は a の近似値．cnt は素因数場の数字の個数．pass が false を返したらやめる
+    // best_digits は best の桁数 (それより前の，小さい best の桁数でもよい．判定が弱くなるだけで，結果は変わらない)
     //
     // ほとんどの積は数字の判定で落ちるので，安く求まる下位18桁 (10^9 進の下の2つ) と上位12桁 (近似値から) で先に判定し，
     // 通ったものだけ残りの桁を下から計算する
     template<typename G, typename F>
-    void scan(uint32_t a0, uint32_t a1, G get_a, double f, uint64_t cnt, const table_type &t, size_t lo, const result &best, F pass) const {
-        int best_digits = best.val.digits();
+    void scan(uint32_t a0, uint32_t a1, G get_a, double f, uint64_t cnt, const table_type &t, size_t lo, const result &best, int best_digits, F pass) const {
         //窓に入る積は best より大きいので，下から full 個の桁 (10^9 進) は9桁すべてが数字
         int full = max(0, best_digits - 1) / 9;
         //積が30桁以上なら，下位18桁と上位12桁は重ならない
@@ -554,7 +564,7 @@ private:
             for(int j = 0; j < k; j++) if(st.digits[j] == st.digits[k]) lo = max<size_t>(lo, st.index[j]);
             lo = max<size_t>(lo, lower_bound(t.approx.begin(), t.approx.end(), best_f / f) - t.approx.begin());
             auto get_a = [&]() -> const fixed_decimal & { return val; };
-            scan(val.v[0], val.v[1], get_a, f, cnt, t, lo, best, [&](size_t i, const fixed_decimal &next) {
+            scan(val.v[0], val.v[1], get_a, f, cnt, t, lo, best, best.val.digits(), [&](size_t i, const fixed_decimal &next) {
                 string s;
                 for(int j = 0; j < k; j++) s += string(terms[st.digits[j]].str(st.index[j])) + "*";
                 update(next, s + t.str(i), best);
@@ -613,7 +623,7 @@ private:
         if(list.empty()) return;
 
         if(lo <= 2) {
-            large_prime(2, list, best);
+            large_prime(2, list, best.val.to_double() * (1 - EPS), best.val.digits(), best);
             lo = 3;
         }
         lo |= 1;
@@ -625,12 +635,16 @@ private:
             if(q % 2 == 0) q += p;
             for(uint64_t i = (q - lo) / 2; i < composite.size(); i += p) composite[i] = 1;
         }
-        for(size_t i = 0; i < composite.size(); i++) if(!composite[i]) large_prime(lo + 2 * i, list, best);
+        //best の近似値と桁数はブロックごとに1回だけ求める．途中で best が上がっても，範囲が広くなるだけで正しい
+        double best_f = best.val.to_double() * (1 - EPS);
+        int best_digits = best.val.digits();
+        for(size_t i = 0; i < composite.size(); i++) if(!composite[i]) large_prime(lo + 2 * i, list, best_f, best_digits, best);
     }
 
     // p は小さい素因数を持たないことだけ確認済み．素数判定は重いので最後に行う
-    void large_prime(uint64_t p, const vector<shape> &list, result &best) const {
-        uint64_t p_cnt = digit_count(p);
+    // best_f と best_digits は，best (それより前の小さい best でもよい) の近似値 (1 - EPS 倍) と桁数
+    void large_prime(uint64_t p, const vector<shape> &list, double best_f, int best_digits, result &best) const {
+        uint64_t p_cnt = p < DEC_BASE ? digit_count(p) : count9(p % DEC_BASE) + digit_count(p / DEC_BASE);
         if(!possible(p_cnt)) return;
 
         //p^a は，ほとんどの場合に前判定で使う下位18桁 (pl0, pl1) だけを計算し，全桁は必要になったときに計算する
@@ -660,9 +674,9 @@ private:
             }
             //pa_f の相対誤差は丸め a 回分 (a は70以下) で，REL より十分小さい
             const table_type &t = rests[sh.rest];
-            double lo_f = best.val.to_double() * (1 - EPS) / pa_f;
+            double lo_f = best_f / pa_f;
             size_t i = t.size() == 1 ? 0 : lower_bound(t.approx.begin(), t.approx.end(), lo_f) - t.approx.begin();
-            scan(pl0, pl1, get_pa, pa_f, p_cnt + sh.cnt, t, i, best, [&](size_t j, const fixed_decimal &val) {
+            scan(pl0, pl1, get_pa, pa_f, p_cnt + sh.cnt, t, i, best, best_digits, [&](size_t j, const fixed_decimal &val) {
                 if(!prime_checked) {
                     prime_checked = true;
                     composite = !is_prime_64(p);
