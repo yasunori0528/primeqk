@@ -9,11 +9,13 @@
   --dry-run   投稿せずに内容を表示する
 
 探索の出力先にある checkpoint.txt と log.txt (あれば) を読むだけなので，探索の実行中に起動・停止してよい．
+出力先に work_model.txt (search/max_composite_work で作る) があれば，今後の桁の予想に使う．
 再開に必要な checkpoint.txt と digits.txt も，restore_ を付けた名前でバックアップとして載せる．
 Gist の ID は出力先の gist_id.txt に保存する．探索が完了したら，それを載せて終わる．
 """
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -26,6 +28,7 @@ FILE_NAME = "max_composite.md"
 BACKUP_PREFIX = "restore_"
 BACKUP_FILES = ("checkpoint.txt", "digits.txt")
 STALE_SECONDS = 30 * 60  # 探索の実行中かを調べられない環境では，checkpoint.txt がこれより古ければ停止中とみなす
+MODEL_FILE = "work_model.txt"  # 素因数場の桁数ごとの，調べる組み合わせの数の見積もり (search/max_composite_work.cpp)
 
 
 YEAR = 365 * 86400
@@ -61,6 +64,37 @@ def read_digits(directory):
     return {int(f[0]): dict(zip(keys, map(float, f[1:]))) for f in map(str.split, lines)}
 
 
+def read_work_model(directory, cards):
+    """work_model.txt を (1桁あたりのビンの数, {素因数場の桁数: (最初のビン, [ビンごとの個数])}) で返す．
+    ないか，別の手札のものなら None"""
+    try:
+        lines = (directory / MODEL_FILE).read_text().splitlines()
+        head = lines[0].split()
+        if head != ["primeqk-max-composite-work-1", cards]:
+            return None
+        bins = {}
+        for f in map(str.split, lines[2:]):
+            bins[int(f[0])] = (int(f[1]), list(map(float, f[3:3 + int(f[2])])))
+        return int(lines[1]), bins
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def model_leaves(model, d, lo, hi):
+    """素因数場が d 桁で，値の log10 が [lo, hi) にある組み合わせの数の見積もり (d の見積もりがなければ None)"""
+    per_digit, bins = model
+    if d not in bins:
+        return None
+    first, counts = bins[d]
+    total = 0.0
+    for i, c in enumerate(counts):
+        b = first + i
+        overlap = min((b + 1) / per_digit, hi) - max(b / per_digit, lo)
+        if overlap > 0:
+            total += c * overlap * per_digit
+    return total
+
+
 def format_eta(t):
     """終了予定．日時で表せないほど先なら年だけ書く"""
     try:
@@ -69,10 +103,11 @@ def format_eta(t):
         return format_years(int(1970 + t / (365.2425 * 86400))) + "年"
 
 
-def render_digits(digits, d, last, seconds, running, finished, run_start=None):
+def render_digits(digits, d, last, seconds, running, finished, run_start=None, leaves=None):
     """桁ごとの記録，今の桁の進捗，今後の予想を Markdown の行のリストで返す．
     last は，これ以上大きい合成数が見つからなかった場合に，今の最大が全体での最大だと確定するまでに調べる桁．
-    run_start は，探索を今回起動した時点の探索時間の合計 [秒] (不明なら None)"""
+    run_start は，探索を今回起動した時点の探索時間の合計 [秒] (不明なら None)．
+    leaves(k) は，素因数場が k 桁で今の最大より大きい組み合わせの数の見積もり (なければ None)"""
     out = ["", "## 桁ごとの探索時間", "", "| 素因数場 | 開始 | 終了 | 探索時間 |", "| --: | :-- | :-- | --: |"]
     known = [k for k in sorted(digits) if k < d and digits[k]["end"] > 0]
     first = known[0] if known else d
@@ -109,18 +144,41 @@ def render_digits(digits, d, last, seconds, running, finished, run_start=None):
             f"- 残り時間: {format_time(rest)}",
             f"- 終了予定: {format_eta(end) if running else '停止中のため未定'}"]
 
-    prev = digits.get(d - 1)
-    if last <= d or prev is None or prev["start_sec"] < 0 or prev["end_sec"] - prev["start_sec"] < 60:
+    if last <= d:
         return out
-    ratio = pace / (prev["end_sec"] - prev["start_sec"])
-    out += ["", "## 今後の予想", "",
-            f"これ以上大きい合成数が見つからなかった場合，今の最大が全体での最大だと確定するには，素因数場が{last}桁まで調べる必要があります．"
-            f"1桁増えるごとに {ratio:.1f}倍 ({d - 1}桁の実績と{d}桁の予想の比) になるとした粗い予想です．", "",
-            "| 素因数場 | 予想探索時間 | 終了予定 |", "| --: | --: | :-- |"]
-    for k in range(d + 1, last + 1):
-        total *= ratio
-        end += total
-        out.append(f"| {k}桁 | {format_time(total)} | {format_eta(end) if running else '停止中のため未定'} |")
+    need = f"これ以上大きい合成数が見つからなかった場合，今の最大が全体での最大だと確定するには，素因数場が{last}桁まで調べる必要があります．"
+    base = leaves(d) if leaves else None
+    prev = digits.get(d - 1)
+    if base:
+        # 探索時間は調べる組み合わせの数にほぼ比例するので，今の桁の速さ (今のプログラムのもの) のまま組み合わせの数で延ばす．
+        # 前の桁の実績は使わない (前の桁と今の桁でプログラムが違うと，その速さの違いを毎桁掛けてしまう)
+        out += ["", "## 今後の予想", "",
+                need + f"{d}桁の今の速さ (調べる組み合わせ1つあたりの時間) のまま，調べる組み合わせの数を見積もり ({MODEL_FILE}) で延ばした予想です．", "",
+                "| 素因数場 | 前の桁との比 | 予想探索時間 | 終了予定 |", "| --: | --: | --: | :-- |"]
+        t_prev, shown = total, d
+        for k in range(d + 1, last + 1):
+            n = leaves(k)
+            if n is None:
+                break
+            t = total * n / base
+            end += t
+            ratio = f"{t / t_prev:.1f}倍" if t_prev > 0 else "-"  # 小さい手札では，見積もりが0の桁が続くことがある
+            out.append(f"| {k}桁 | {ratio} | {format_time(t)} | {format_eta(end) if running else '停止中のため未定'} |")
+            t_prev, shown = t, k
+        if shown < last:
+            out += ["", f"{shown + 1}桁以上は，組み合わせの数の見積もりがないので載せていません．"]
+    elif prev is not None and prev["start_sec"] >= 0 and prev["end_sec"] - prev["start_sec"] >= 60:
+        ratio = pace / (prev["end_sec"] - prev["start_sec"])
+        out += ["", "## 今後の予想", "",
+                need + f"1桁増えるごとに {ratio:.1f}倍 ({d - 1}桁の実績と{d}桁の予想の比) になるとした粗い予想です．"
+                f"2つの桁を別のプログラムで調べたときは，その速さの違いも毎桁掛かります ({MODEL_FILE} があれば，それを使って予想します)．", "",
+                "| 素因数場 | 予想探索時間 | 終了予定 |", "| --: | --: | :-- |"]
+        for k in range(d + 1, last + 1):
+            total *= ratio
+            end += total
+            out.append(f"| {k}桁 | {format_time(total)} | {format_eta(end) if running else '停止中のため未定'} |")
+    else:
+        return out
     if last > MAX_PROGRAM_DIGITS:
         out += ["", f"今の探索プログラムは{MAX_PROGRAM_DIGITS}桁までしか調べられないので，{MAX_PROGRAM_DIGITS + 1}桁以上は仮に調べた場合の予想です．"]
     return out
@@ -215,7 +273,11 @@ def render(directory, stopped=False):
     ]
     # 今の最大のままなら，素因数場がこの桁数まで調べると確定する
     last = digits - len(best.split("=")[0]) if best else digits - 1
-    out += render_digits(read_digits(directory), d, last, float(seconds), state == "探索中", finished, run_start_seconds(directory, float(seconds)))
+    model = read_work_model(directory, cards)
+    best_log = math.log10(int(best.split("=")[0])) if best else 0
+    leaves = (lambda k: model_leaves(model, k, best_log, digits - k)) if model else None
+    out += render_digits(read_digits(directory), d, last, float(seconds), state == "探索中", finished,
+                         run_start_seconds(directory, float(seconds)), leaves)
     out += [
         "",
         "## 更新履歴",

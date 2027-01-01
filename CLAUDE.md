@@ -8,7 +8,7 @@ C++ programs that compute and search for primes and composites in the card game 
 
 - `core/`: the header library
 - `test/`: `test_max_prime.cpp` (test and benchmark), `test_search_composite.cpp`, `test_max_composite.cpp`, `max_prime_list.cpp` (reads 246 `hand expected` pairs from stdin; `test/data/max_prime_list.in`, expected output `.out`)
-- `search/`: resumable parallel searches, sharing `common.h`. `search_composite.cpp` lists every composite of a hand (`work/composite/`); `max_composite.cpp` finds only the largest, by default for the full deck (`work/max_composite/`)
+- `search/`: resumable parallel searches, sharing `common.h`. `search_composite.cpp` lists every composite of a hand (`work/composite/`); `max_composite.cpp` finds only the largest, by default for the full deck (`work/max_composite/`). `max_composite_work.cpp` writes `work_model.txt` there, an estimate of the leaves per digit count that `publish_progress.py` uses to forecast later digits
 - `docs/`: one `.md` per header
 - `expanded_program/`: hand-copied single-file versions for Google Colab; not built by CMake and not updated with every header change
 - `old/`: archive of earlier versions; do not edit
