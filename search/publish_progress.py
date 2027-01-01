@@ -32,7 +32,7 @@ MODEL_FILE = "work_model.txt"  # 素因数場の桁数ごとの，調べる組�
 
 
 YEAR = 365 * 86400
-MAX_PROGRAM_DIGITS = 19  # 探索プログラムが調べられる素因数場の桁数の上限
+MAX_PROGRAM_DIGITS = 21  # 探索プログラムが調べられる素因数場の桁数の上限
 RUN_START_TOLERANCE = 600  # log.txt の時刻は 0.1時間 (6分) 単位なので，起動した時点をこれだけ早めにみなす
 
 
@@ -233,7 +233,7 @@ def render(directory, stopped=False):
     saved = path.stat().st_mtime
     lines = path.read_text(encoding="utf-8").splitlines()
     version, cards = lines[0].split()
-    if version not in ("primeqk-max-composite-1", "primeqk-max-composite-2"):
+    if version not in ("primeqk-max-composite-1", "primeqk-max-composite-2", "primeqk-max-composite-3"):
         raise ValueError(f"{path} の形式に対応していません")
     d, unit, pos, seconds, n = lines[1].split()
     d = int(d)

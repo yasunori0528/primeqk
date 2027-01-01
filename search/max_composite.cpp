@@ -42,6 +42,7 @@ struct progress {
 	int unit = 0;           //search_small の番号．small_units() 以上なら search_large を調べている
 	uint64_t pos = 0;       //unit の中，または大きい素数の，次に調べる位置
 	bool old = false;       //pos が以前の形式 (small_position で直す)
+	int version = 3;        //読んだ checkpoint.txt の形式
 	double seconds = 0;     //探索にかけた時間の合計
 	vector<string> records; //更新履歴 ("d 合成数")
 };
@@ -174,7 +175,7 @@ void save(const filesystem::path &dir, const string &key, const progress &s) {
 	replace_file(dir / "best.txt", history);
 
 	ostringstream f;
-	f << fixed << setprecision(1) << "primeqk-max-composite-" << (s.old ? 1 : 2) << " " << key << "\n"
+	f << fixed << setprecision(1) << "primeqk-max-composite-" << (s.old ? 1 : 3) << " " << key << "\n"
 	  << s.d << " " << s.unit << " " << s.pos << " " << s.seconds << " " << s.records.size() << "\n" << history;
 	replace_file(dir / "checkpoint.txt", f.str());
 }
@@ -185,8 +186,12 @@ progress load(const filesystem::path &path, const string &key) {
 	progress s;
 	size_t n = 0;
 	f >> version >> k >> s.d >> s.unit >> s.pos >> s.seconds >> n;
-	s.old = version == "primeqk-max-composite-1";
-	if (!f || (!s.old && version != "primeqk-max-composite-2")) fail(path.string() + " を読めません");
+	const string prefix = "primeqk-max-composite-";
+	s.version = version.rfind(prefix, 0) == 0 ? atoi(version.c_str() + prefix.size()) : 0;
+	s.old = s.version == 1;
+	if (!f || s.version < 1 || s.version > 3) fail(path.string() + " を読めません");
+	//形式2以前は，素因数場18桁以上の位置の意味が今と違う (16桁と17桁は同じ)
+	if (s.version <= 2 && s.d >= 18 && (s.unit > 0 || s.pos > 0)) fail(path.string() + " は以前のプログラムの素因数場 " + to_string(s.d) + "桁の途中経過で，続きから再開できません");
 	if (k != key) fail(path.string() + " は別の手札 (" + k + ") の途中経過です");
 	for (size_t i = 0; i < n; i++) {
 		string d, c;
@@ -260,9 +265,9 @@ int main(int argc, char **argv) {
 	int threads = omp_get_max_threads();
 
 	// [now.pos, end) を f(lo, hi, best) で並列に調べる．止めるように言われたら途中で戻る
-	// 1回が CHUNK_TIME 程度になるように width を調整しながら前から順に取り，SAVE_INTERVAL を過ぎたら新しく取るのをやめる (取った分は最後まで調べる)
+	// 1回が CHUNK_TIME 程度になるように width を [min_width, max_width] で調整しながら前から順に取り，SAVE_INTERVAL を過ぎたら新しく取るのをやめる (取った分は最後まで調べる)
 	// 区切りごとに全スレッドの待ち合わせで無駄が出るので，保存するときだけ区切る
-	auto run = [&](const max_composite_search &search, uint64_t end, uint64_t width, uint64_t max_width, const string &phase, auto f) {
+	auto run = [&](const max_composite_search &search, uint64_t end, uint64_t width, uint64_t min_width, uint64_t max_width, const string &phase, auto f) {
 		while (now.pos < end && !stop_requested) {
 			double t = elapsed();
 			uint64_t next = now.pos;
@@ -285,7 +290,7 @@ int main(int argc, char **argv) {
 					double used = elapsed() - start;
 #pragma omp critical(take_range)
 					{
-						if (used > CHUNK_TIME * 2 && width > 1) width = max<uint64_t>(1, min(width, (hi - lo) / 2));
+						if (used > CHUNK_TIME * 2 && width > min_width) width = max(min_width, min(width, (hi - lo) / 2));
 						else if (used < CHUNK_TIME / 2 && hi - lo == width) width = min(width * 2, max_width);
 					}
 					if (before < r.val) r_pos = lo;
@@ -335,9 +340,9 @@ int main(int argc, char **argv) {
 			finished = true;
 			break;
 		}
-		if (now.d > 19) {
+		if (now.d > 21) {
 			checkpoint();
-			fail("素因数場が20桁以上の探索には対応していません");
+			fail("素因数場が22桁以上の探索には対応していません");
 		}
 
 		if (digits.empty() || digits.back().d != now.d) {
@@ -350,7 +355,19 @@ int main(int argc, char **argv) {
 		}
 		estimate.ready = false;
 
-		max_composite_search search(h, now.d);
+		//この桁を始めたときの最大 (前の桁までの最大)．表と unit をこれで絞るので，途中で再開しても同じ値を使う
+		fixed_decimal start_best;
+		for (const string &r : now.records) {
+			if (stoi(r.substr(0, r.find(' '))) >= now.d) break;
+			string c = r.substr(r.find(' ') + 1);
+			start_best = fixed_decimal::from_str(c.substr(0, c.find('=')));
+		}
+		max_composite_search search(h, now.d, 3e7, start_best);
+		if (!search.large_complete()) {
+			checkpoint();
+			fail("素因数場 " + to_string(now.d) + "桁では20桁以上の素数が必要になり，対応していません");
+		}
+		log("素因数場 " + to_string(now.d) + "桁の表: " + search.summary());
 		if (now.old) {
 			if (now.unit < search.small_units()) now.pos = search.small_position(now.unit, now.pos);
 			now.old = false;
@@ -358,7 +375,7 @@ int main(int argc, char **argv) {
 		string name = "素因数場 " + to_string(now.d) + "桁: ";
 		while (now.unit < search.small_units() && !stop_requested) {
 			int u = now.unit;
-			bool done = run(search, search.small_size(u), search.small_width(u), search.small_width(u), name + "小さい素数の積 " + to_string(u + 1) + "/" + to_string(search.small_units()) + ",",
+			bool done = run(search, search.small_size(u), search.small_width(u), search.small_min_width(u), search.small_width(u), name + "小さい素数の積 " + to_string(u + 1) + "/" + to_string(search.small_units()) + ",",
 				[&](uint64_t lo, uint64_t hi, result &r) { search.search_small(u, lo, hi, r); });
 			if (done) {
 				now.unit++;
@@ -368,7 +385,7 @@ int main(int argc, char **argv) {
 		if (stop_requested) break;
 
 		if (now.pos == 0) now.pos = search.large_begin();
-		bool done = run(search, search.large_end(), 1 << 8, 1 << 22, name + "大きい素数",
+		bool done = run(search, search.large_end(), 1 << 8, 1, 1 << 22, name + "大きい素数",
 			[&](uint64_t lo, uint64_t hi, result &r) { search.search_large(lo, hi, r); });
 		if (!done) break;
 
