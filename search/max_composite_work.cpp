@@ -200,7 +200,8 @@ int main(int argc, char **argv) {
 	auto small_products = [&](int J) -> const vector<hist> & {
 		if (products.count(J)) return products[J];
 		vector<hist> g(last_d + 1, hist(nb)), f(last_d + 1, hist(nb));
-		for (int j = 1; j <= J; j++) for (int n = 1; n <= last_d; n++) for (int b = 0; b < nb; b++) g[n][b] += sums[j][n][b];
+		//sieve_digits より大きい素数は，d/2 桁以下でも合成数が 10^(max_d-d) 未満に収まらないので使わない (sieve_digits の計算を参照)
+		for (int j = 1; j <= min(J, sieve_digits); j++) for (int n = 1; n <= last_d; n++) for (int b = 0; b < nb; b++) g[n][b] += sums[j][n][b];
 		//n f_n = sum_{k=1}^{n} k g_k f_{n-k}
 		f[0][0] = 1;
 		for (int n = 1; n <= last_d; n++) {

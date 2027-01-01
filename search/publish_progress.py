@@ -162,7 +162,8 @@ def render_digits(digits, d, last, seconds, running, finished, run_start=None, l
                 break
             t = total * n / base
             end += t
-            out.append(f"| {k}桁 | {t / t_prev:.1f}倍 | {format_time(t)} | {format_eta(end) if running else '停止中のため未定'} |")
+            ratio = f"{t / t_prev:.1f}倍" if t_prev > 0 else "-"  # 小さい手札では，見積もりが0の桁が続くことがある
+            out.append(f"| {k}桁 | {ratio} | {format_time(t)} | {format_eta(end) if running else '停止中のため未定'} |")
             t_prev, shown = t, k
         if shown < last:
             out += ["", f"{shown + 1}桁以上は，組み合わせの数の見積もりがないので載せていません．"]
