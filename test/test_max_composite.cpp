@@ -1,4 +1,4 @@
-// max_composite_search を，全列挙 (composite_search) で求めた最大値と比較するテスト
+// max_composite_search を，全列挙 (composite_search) で求めた最大値と比較するテスト (表の持ち方などの設定もランダムに変える)
 // 使い方: test_max_composite [シード] [手札の数]   (不一致があれば終了コード 1)
 #include "../core/head.h"
 
@@ -42,8 +42,12 @@ int main(int argc, char **argv) {
 		max_composite_search::result best;
 		for (int d = 2; d < digit; d++) {
 			expected[d] = max(expected[d], expected[d - 1]);
-			//分割の段数を変えながら，範囲をランダムに区切って調べる
-			max_composite_search search(hand(hs), d, pow(10, rnd() % 7));
+			//分割の段数，冪を表に持つ素数の桁数 (それより大きいものはビット配列から作る)，小さい素数の桁数，
+			//rests を絞るか (それまでの最大を渡すか) を変えながら，範囲をランダムに区切って調べる
+			int small_digits = d / 2 + rnd() % (min(d - 1, max(d / 2, 7)) - d / 2 + 1);
+			int stored_digits = 1 + rnd() % small_digits;
+			fixed_decimal lower = rnd() % 2 ? best.val : fixed_decimal();
+			max_composite_search search(hand(hs), d, pow(10, rnd() % 7), lower, stored_digits, small_digits);
 			for (int i = 0; i < search.small_units(); i++) {
 				uint64_t size = search.small_size(i);
 				vector<uint64_t> cut = {0, size};

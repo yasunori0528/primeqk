@@ -176,7 +176,7 @@ def render(directory, stopped=False):
     saved = path.stat().st_mtime
     lines = path.read_text(encoding="utf-8").splitlines()
     version, cards = lines[0].split()
-    if version not in ("primeqk-max-composite-1", "primeqk-max-composite-2"):
+    if version not in ("primeqk-max-composite-1", "primeqk-max-composite-2", "primeqk-max-composite-3"):
         raise ValueError(f"{path} の形式に対応していません")
     d, unit, pos, seconds, n = lines[1].split()
     d = int(d)
