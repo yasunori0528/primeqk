@@ -915,7 +915,7 @@ private:
         return best.val < val && val < limit;
     }
 
-    // 近似値 nf の桁数 (の推定．scan の中で nf が増えるにつれて直す)
+    // 近似値 nf の桁数 (の推定．leaf で nf が増えるにつれて直す)
     int digits_estimate(double nf) const {
         int e;
         frexp(nf, &e);
@@ -928,9 +928,7 @@ private:
     // nf は積の近似値，n は桁数の推定 (nf の昇順に呼ぶと，呼ぶたびに直す)，c は素因数場の数字の個数
     // full は必ず9桁ある桁 (10^9 進) の個数，pre は上下の桁で先に判定するか (scan を参照)
     // 窓に入り，数字の判定を通るなら，next に積を入れて true を返す
-    //
-    // ほとんどの積は数字の判定で落ちるので，安く求まる下位18桁 (10^9 進の下の2つ) と上位12桁 (近似値から) で先に判定し，
-    // 通ったものだけ残りの桁を下から計算する
+    // 判定の方法は scan と同じ．flush で使う
     template<typename GA, typename GB>
     __attribute__((always_inline)) inline bool leaf(uint32_t a0, uint32_t a1, GA get_a, uint32_t b0, uint32_t b1, GB get_b, double nf, int &n, uint64_t c, int full, bool pre, const result &best, fixed_decimal &next) const {
         uint32_t r[DEC_LIMBS];
@@ -984,6 +982,10 @@ private:
     // a0, a1 は a の下の2つの桁 (10^9 進)，get_a() は a を返す (必要になったときだけ呼ぶ)．
     // f は a の近似値．cnt は素因数場の数字の個数．pass が false を返したらやめる
     // best_digits は best の桁数 (それより前の，小さい best の桁数でもよい．判定が弱くなるだけで，結果は変わらない)
+    //
+    // ほとんどの積は数字の判定で落ちるので，安く求まる下位18桁 (10^9 進の下の2つ) と上位12桁 (近似値から) で先に判定し，
+    // 通ったものだけ残りの桁を下から計算する
+    // (leaf と同じ処理だが，leaf を呼ぶ形にすると大きい素数の部分が約4%遅くなったので，ここに直接書く)
     template<typename G, typename F>
     void scan(uint32_t a0, uint32_t a1, G get_a, double f, uint64_t cnt, const table_type &t, size_t lo, const result &best, int best_digits, F pass) const {
         //窓に入る積は best より大きいので，下から full 個の桁 (10^9 進) は9桁すべてが数字
@@ -991,13 +993,66 @@ private:
         //積が30桁以上なら，下位18桁と上位12桁は重ならない
         bool pre = best_digits >= 30;
         int n = 0; //積の近似値の桁数 (i とともに増える)
-        fixed_decimal next;
         for(size_t i = lo; i < t.size(); i++) {
             double nf = f * t.approx[i];
             if(nf > limit_f) break;
-            if(n == 0) n = digits_estimate(nf);
-            const fixed_decimal &b = t.items[i].val;
-            if(!leaf(a0, a1, get_a, b.v[0], b.v[1], [&]() -> const fixed_decimal & { return b; }, nf, n, cnt + t.items[i].cnt, full, pre, best, next)) continue;
+            if(n == 0) {
+                int e;
+                frexp(nf, &e);
+                n = max(1, int((e - 1) * 0.30102999566398120));
+                while(n > 1 && nf < p10[n - 1]) n--;
+            }
+            const uint32_t *b = t.items[i].val.v;
+            uint64_t c = cnt + t.items[i].cnt;
+            uint32_t r[DEC_LIMBS];
+            uint64_t s = uint64_t(a0) * b[0];
+            r[0] = s % DEC_BASE;
+            s = s / DEC_BASE + uint64_t(a0) * b[1] + uint64_t(a1) * b[0];
+            r[1] = s % DEC_BASE;
+            uint64_t carry = s / DEC_BASE;
+            if(pre) {
+                uint64_t cc = c + count9(r[0]) + count9(r[1]);
+                while(n < 79 && nf >= p10[n]) n++;
+                //桁数と上位12桁が近似値の誤差で変わらないときだけ使う
+                if(n >= 30 && nf > p10[n - 1] * (1 + REL) && nf < p10[n] * (1 - REL)) {
+                    double x = nf * p10_inv[n - 12];
+                    uint64_t top = x;
+                    double frac = x - double(top);
+                    if(0.02 < frac && frac < 0.98) {
+                        cc += table[top % 1000] + table[top / 1000 % 1000] + table[top / 1000000 % 1000] + table[top / 1000000000];
+                    }
+                }
+                if(!possible(cc)) continue;
+            }
+
+            //残りの桁を下から計算し，必ず9桁ある桁は18桁ごとに判定する
+            const fixed_decimal &a = get_a();
+            int na = a.size(), nr = min(DEC_LIMBS, na + t.items[i].val.size());
+            bool ok = true;
+            for(int k = 0; k < nr; k++) {
+                if(k >= 2) {
+                    s = carry;
+                    for(int j = max(0, k - DEC_LIMBS + 1); j <= min(k, na - 1); j++) s += uint64_t(a.v[j]) * b[k - j];
+                    r[k] = s % DEC_BASE;
+                    carry = s / DEC_BASE;
+                }
+                if(k < full) {
+                    c += count9(r[k]);
+                    if(k % 2 == 1 && !possible(c)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if(!ok) continue;
+            int top = nr - 1;
+            while(top > 0 && r[top] == 0) top--;
+            for(int k = full; k < top; k++) c += count9(r[k]);
+            if(top >= full) c += digit_count(uint64_t(r[top]));
+            if(!possible(c)) continue;
+            fixed_decimal next;
+            for(int k = 0; k < nr; k++) next.v[k] = r[k];
+            if(!in_range(next, best)) continue;
             if(!pass(i, next)) return;
         }
     }
@@ -1227,6 +1282,8 @@ private:
         fixed_decimal pa;
         double pa_f = 1;
         int a = 0, pa_a = -1; //pa は p^pa_a
+        //19桁の p (素因数場20桁以上) は mul_small の前提 (10^18 未満) を超える．p^a < 10^72 から a は3以下で，
+        //そのとき積は mul_small が計算する桁に収まるので正しい (a が10以上だと最上位の桁が落ちうる)
         auto get_pa = [&]() -> const fixed_decimal & {
             if(pa_a != a) {
                 pa = 1;

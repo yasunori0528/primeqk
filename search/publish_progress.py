@@ -29,7 +29,7 @@ STALE_SECONDS = 30 * 60  # 探索の実行中かを調べられない環境で�
 
 
 YEAR = 365 * 86400
-MAX_PROGRAM_DIGITS = 19  # 探索プログラムが調べられる素因数場の桁数の上限
+MAX_PROGRAM_DIGITS = 21  # 探索プログラムが調べられる素因数場の桁数の上限
 RUN_START_TOLERANCE = 600  # log.txt の時刻は 0.1時間 (6分) 単位なので，起動した時点をこれだけ早めにみなす
 
 
