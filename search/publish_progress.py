@@ -139,9 +139,10 @@ def current_phase(directory, d):
     return None
 
 
-def run_start_seconds(directory):
+def run_start_seconds(directory, seconds):
     """log.txt から，探索を最後に起動した時点の探索時間の合計 [秒] を読む (わからなければ None)．
-    起動すると「手札 ...」の行を書き，その後の最初の「[... 時間] ...」の行の時刻が，起動した時点の探索時間の合計になる"""
+    起動すると「手札 ...」の行を書き，その後の最初の「[... 時間] ...」の行の時刻が，起動した時点の探索時間の合計になる．
+    起動直後でまだその行がなければ，起動時に保存した checkpoint.txt の探索時間の合計 seconds を返す"""
     try:
         lines = (directory / "log.txt").read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
@@ -153,7 +154,7 @@ def run_start_seconds(directory):
         m = re.match(r"\[([\d.]+)(秒|分|時間)\]", line)
         if m:
             return float(m[1]) * {"秒": 1, "分": 60, "時間": 3600}[m[2]]
-    return None
+    return seconds
 
 
 def is_running(directory, saved):
@@ -214,7 +215,7 @@ def render(directory, stopped=False):
     ]
     # 今の最大のままなら，素因数場がこの桁数まで調べると確定する
     last = digits - len(best.split("=")[0]) if best else digits - 1
-    out += render_digits(read_digits(directory), d, last, float(seconds), state == "探索中", finished, run_start_seconds(directory))
+    out += render_digits(read_digits(directory), d, last, float(seconds), state == "探索中", finished, run_start_seconds(directory, float(seconds)))
     out += [
         "",
         "## 更新履歴",
