@@ -4,6 +4,8 @@
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
+#include "max_composite_leaf.h"
+#include "max_composite_engine.h"
 
 // 手札から出せる最大の合成数を，素因数場の桁数 d を固定して探す．(search_composite.h が必要．表の構築に OpenMP と g++ の並列ソートを使う)
 //
@@ -166,6 +168,16 @@ public:
             table[i] += uint64_t(1) << (i / 10 % 10 * COUNT_WIDTH);
             table[i] += uint64_t(1) << (i / 100 * COUNT_WIDTH);
         }
+        //エンジン (GPU など) に渡す，同じ値
+        for(int i = 0; i < 1000; i++) lc.table[i] = table[i];
+        for(int i = 0; i < 80; i++) {
+            lc.p10[i] = p10[i];
+            lc.p10_inv[i] = p10_inv[i];
+        }
+        lc.bias_even = bias_even;
+        lc.bias_odd = bias_odd;
+        lc.limit_f = limit_f;
+        lc.joker = joker;
 
         exp_list = calc_exp_list(max_d * 4);
         calc_terms();
@@ -177,6 +189,22 @@ public:
 
     // この桁数で出せる合成数は upper_limit() 未満
     const fixed_decimal &upper_limit() const { return limit; }
+
+    // 小さい素数の積の最後の段 (表から選ぶもの) と大きい素数の部分の葉の判定を，エンジン e (GPU など) で行う．nullptr なら CPU で調べる
+    // 表をエンジンに渡すので，桁ごとに1回呼ぶ．見つかる合成数は変わらない
+    void use_engine(max_composite_engine *e) {
+        engine = e;
+        if(!e) return;
+        e->begin(lc, d + 1 + rests.size(), sieve_primes);
+        for(int k = 0; k <= d; k++) {
+            max_composite_engine_table t = engine_table(terms[k].table);
+            e->load_table(k, t);
+        }
+        for(size_t i = 0; i < rests.size(); i++) {
+            max_composite_engine_table t = engine_table(rests[i]);
+            e->load_table(d + 1 + i, t);
+        }
+    }
 
     // 大きい素数は 2^64 未満 (19桁以下) だけを調べる．20桁以上の素数を使う合成数が lower を超えうるなら false (その場合は探索できない)
     bool large_complete() const {
@@ -261,6 +289,7 @@ public:
         st.stride.assign(split_depth(unit), 1);
         for(int k = int(st.stride.size()) - 2; k >= 0; k--) st.stride[k] = st.stride[k + 1] * level_size(u[k + 1]);
         if(lo < hi) small_sub(st, 0, lo, hi, fixed_decimal(1), 1, 0, best);
+        if(engine) flush_tasks(st, best);
     }
 
     // 大きい素数 (small_digits+1 桁以上) を1つだけ使うもの
@@ -268,6 +297,10 @@ public:
     uint64_t large_end() const { return power10(large_digits()); }
 
     void search_large(uint64_t lo, uint64_t hi, result &best) const {
+        if(engine) {
+            search_large_engine(lo, hi, best);
+            return;
+        }
         while(lo < hi) {
             int k = 1;
             while(power10(k) <= lo) k++;
@@ -400,6 +433,8 @@ private:
         vector<batch_entry> batch;
         vector<power_info> buf;
         vector<fixed_decimal> pa; //pa[i] : buf[i] の p^a (必要になったときに計算する)
+        vector<mcl::leaf_task> tasks; //エンジンで調べる最後の段 (flush_tasks を参照)
+        vector<uint64_t> paths; //tasks ごとの，最後の1つ前の段までの番号 (st.index)
     };
 
     // 大きい素数 p の使い方 : p^a (指数の書き方 e) と，素因数場が rest 桁の積
@@ -433,6 +468,9 @@ private:
     //[bits_base, bits_end) の奇数が，素数で単独で出せるか．ビット i は bits_base + 2i + 1
     uint64_t bits_base = 0, bits_end = 0;
     vector<uint64_t> prime_bits;
+    //エンジン (GPU など) で葉を判定するとき (use_engine を参照)．CPU の探索の速さが変わらないように，メンバーの最後に置く
+    mcl::consts lc; //数字の判定に使う値 (p10, table などと同じ)
+    max_composite_engine *engine = nullptr;
 
     // 先頭の depth 段を決めたあとの組み合わせの数の上限 (の目安)
     double rest_work(int unit, int depth) const {
@@ -929,6 +967,9 @@ private:
     // full は必ず9桁ある桁 (10^9 進) の個数，pre は上下の桁で先に判定するか (scan を参照)
     // 窓に入り，数字の判定を通るなら，next に積を入れて true を返す
     // 判定の方法は scan と同じ．flush で使う
+    //
+    // エンジン (GPU など) は同じ内容の mcl::leaf (max_composite_leaf.h) を使う．CPU の探索は，速さのため (共通にすると大きい素数の部分が約4%遅くなった) こちらと scan を使う．
+    // 変えるときは3つとも変え，test_max_composite_engine で結果が同じか確かめる
     template<typename GA, typename GB>
     __attribute__((always_inline)) inline bool leaf(uint32_t a0, uint32_t a1, GA get_a, uint32_t b0, uint32_t b1, GB get_b, double nf, int &n, uint64_t c, int full, bool pre, const result &best, fixed_decimal &next) const {
         uint32_t r[DEC_LIMBS];
@@ -1080,17 +1121,85 @@ private:
     }
 
     // 最後の段のうち，表の部分を調べる (val, f, cnt は最後の1つ前までで選んだ分)
-    void last_table(const small_state &st, const fixed_decimal &val, double f, uint64_t cnt, result &best) const {
+    void last_table(small_state &st, const fixed_decimal &val, double f, uint64_t cnt, result &best) const {
         const table_type &t = terms[st.levels[st.n - 1].k].table;
         uint64_t start = last_start(st);
         if(start >= t.size()) return;
         double best_f = best.val.to_double() * (1 - EPS);
         size_t i = max<size_t>(start, lower_bound(t.approx.begin(), t.approx.end(), best_f / f) - t.approx.begin());
+        if(engine) {
+            add_task(st, val, f, cnt, i, best);
+            return;
+        }
         auto get_a = [&]() -> const fixed_decimal & { return val; };
         scan(val.v[0], val.v[1], get_a, f, cnt, t, i, best, best.val.digits(), [&](uint64_t j, const fixed_decimal &next) {
             found(st, j, next, best);
             return true;
         });
+    }
+
+    static constexpr size_t TASK_BATCH = 1 << 16; //エンジンに一度に渡す最後の段の数の上限
+
+    // 最後の段 (表の i 番目から) をエンジンで調べる task としてためる
+    void add_task(small_state &st, const fixed_decimal &val, double f, uint64_t cnt, size_t i, result &best) const {
+        int k = st.n - 1;
+        const table_type &t = terms[st.levels[k].k].table;
+        //積が limit_f を超えない範囲まで (少し広めにとり，超えるものはエンジンが除く)
+        size_t e = upper_bound(t.approx.begin(), t.approx.end(), limit_f / f * (1 + 1e-12)) - t.approx.begin();
+        if(i >= e) return;
+        mcl::leaf_task task;
+        for(int j = 0; j < DEC_LIMBS; j++) task.a[j] = val.v[j];
+        task.f = f;
+        task.cnt = cnt;
+        task.lo = i;
+        task.hi = e;
+        task.table = st.levels[k].k;
+        task.pad = 0;
+        st.tasks.push_back(task);
+        st.paths.insert(st.paths.end(), st.index.begin(), st.index.begin() + k);
+        if(st.tasks.size() >= TASK_BATCH) flush_tasks(st, best);
+    }
+
+    // st.tasks (エンジンで調べる最後の段) を調べる．数字の判定を通った葉を，CPU で調べたときと同じ順に正確に判定する
+    // 今の最大は tasks を作ったときより上がっているかもしれないが，そのときは判定が弱くなるだけで，結果は変わらない
+    void flush_tasks(small_state &st, result &best) const {
+        if(st.tasks.empty()) return;
+        int best_digits = best.val.digits(), full = max(0, best_digits - 1) / 9;
+        bool pre = best_digits >= 30;
+        vector<mcl::leaf_hit> hits;
+        engine->run_tasks(st.tasks.data(), st.tasks.size(), full, pre, hits);
+        sort(hits.begin(), hits.end(), [](const mcl::leaf_hit &x, const mcl::leaf_hit &y) { return x.task != y.task ? x.task < y.task : x.i < y.i; });
+        int k = st.n - 1;
+        const table_type &t = terms[st.levels[k].k].table;
+        vector<uint64_t> index = st.index;
+        for(const mcl::leaf_hit &h : hits) {
+            fixed_decimal a;
+            for(int j = 0; j < DEC_LIMBS; j++) a.v[j] = st.tasks[h.task].a[j];
+            fixed_decimal next = a * t.items[h.i].val;
+            if(!in_range(next, best)) continue;
+            for(int j = 0; j < k; j++) st.index[j] = st.paths[h.task * k + j];
+            found(st, h.i, next, best);
+        }
+        st.index = index;
+        st.tasks.clear();
+        st.paths.clear();
+    }
+
+    // エンジンに渡す表 (欄ごとの配列)
+    static max_composite_engine_table engine_table(const table_type &t) {
+        max_composite_engine_table r;
+        size_t n = t.size();
+        r.low.resize(n);
+        r.limbs.resize(n * DEC_LIMBS);
+        r.cnt.resize(n);
+        r.approx = t.approx;
+        for(size_t i = 0; i < n; i++) {
+            const fixed_decimal &v = t.items[i].val;
+            r.low[i] = v.v[0] | uint64_t(v.v[1]) << 32;
+            for(int j = 0; j < DEC_LIMBS; j++) r.limbs[i * DEC_LIMBS + j] = v.v[j];
+            r.cnt[i] = t.items[i].cnt;
+        }
+        return r;
     }
 
     static constexpr size_t BATCH = 32; //まとめる数
@@ -1245,6 +1354,51 @@ private:
             }
         }
         return r;
+    }
+
+    // search_large をエンジンで行う．p の桁ごとの区間をまとめて渡す (2 は CPU で調べる)
+    void search_large_engine(uint64_t lo, uint64_t hi, result &best) const {
+        while(lo < hi) {
+            int k = 1;
+            while(power10(k) <= lo) k++;
+            uint64_t end = min(hi, power10(k)); //[lo, end) はすべて k 桁
+            if(lo <= 2 && !shapes(k, lo, end, best).empty()) large_block(k, lo, min<uint64_t>(end, 3), best);
+            if(max<uint64_t>(lo, 3) < end) large_engine(k, max<uint64_t>(lo, 3), end, best);
+            lo = end;
+        }
+    }
+
+    // [lo, hi) (k桁，3以上) の大きい素数をエンジンで調べ，数字の判定を通った葉を，CPU で調べたときと同じ順に正確に判定する
+    void large_engine(int k, uint64_t lo, uint64_t hi, result &best) const {
+        vector<shape> list = shapes(k, lo, hi, best);
+        lo |= 1;
+        if(list.empty() || lo >= hi) return;
+        vector<mcl::large_shape> ls;
+        for(const shape &sh : list) ls.push_back({uint32_t(sh.a), uint32_t(d + 1 + sh.rest), sh.cnt});
+        double best_f = best.val.to_double() * (1 - EPS);
+        int best_digits = best.val.digits(), full = max(0, best_digits - 1) / 9;
+        bool pre = best_digits >= 30;
+        vector<mcl::large_hit> hits;
+        engine->run_large(lo, hi, ls.data(), ls.size(), best_f, full, pre, hits);
+        sort(hits.begin(), hits.end(), [](const mcl::large_hit &x, const mcl::large_hit &y) {
+            if(x.p != y.p) return x.p < y.p;
+            return x.shape != y.shape ? x.shape < y.shape : x.j < y.j;
+        });
+        //素数判定は重いので，p ごとに，窓に入る葉が初めて見つかったときだけ行う (large_prime と同じ)
+        uint64_t checked = 0;
+        bool composite = false;
+        for(const mcl::large_hit &h : hits) {
+            const shape &sh = list[h.shape];
+            const table_type &t = rests[sh.rest];
+            fixed_decimal val = pow_fd(h.p, sh.a) * t.items[h.j].val;
+            if(!in_range(val, best)) continue;
+            if(checked != h.p) {
+                checked = h.p;
+                composite = !is_prime_64(h.p);
+            }
+            if(composite) continue;
+            update(val, string(t.str(h.j)) + (sh.rest ? "*" : "") + to_string(h.p) + (sh.a > 1 ? "^" + sh.e : ""), best);
+        }
     }
 
     void large_block(int k, uint64_t lo, uint64_t hi, result &best) const {
