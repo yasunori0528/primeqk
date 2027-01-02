@@ -7,6 +7,10 @@
 
 [max_composite.h](../core/max_composite.h)
 
+[max_composite_leaf.h](../core/max_composite_leaf.h) (エンジンが使う，数字の判定と葉の判定．GPU のカーネルからも使う)
+
+[max_composite_engine.h](../core/max_composite_engine.h) (葉の判定を GPU などで行うエンジン．[max_composite_gpu.md](max_composite_gpu.md) を参照)
+
 [search/max_composite.cpp](../search/max_composite.cpp) (実行プログラム)
 
 ## Depends on
@@ -22,10 +26,12 @@
 ## 実行プログラム
 
 ```
-./build/max_composite [手札] [出力先フォルダ]
+./build/max_composite [--gpu[=番号]] [手札] [出力先フォルダ]
 ./build/max_composite                  # 山札全体
 ./build/max_composite 123456789TJQK
 ```
+
+- `--gpu` で，葉の判定を GPU で行います．CMake の `PRIMEQK_CUDA` を ON にしてビルドしたときだけ使えます ([max_composite_gpu.md](max_composite_gpu.md))．
 
 - 出力先の既定値は，実行した場所の `work/max_composite/<手札>` (山札全体は `work/max_composite/deck`) です．
 - `best.txt` に最大値の更新履歴を書きます．最後の行が今の最大です．行の先頭は素因数場の桁数です．
@@ -119,3 +125,5 @@ $d$ は21までです．20桁以上の素数は $2^{64}$ を超えるので調�
 
 `./build/test_max_composite [シード] [手札の数]` で，全列挙した結果と，すべての $d$ について比較します．不一致があると終了コードが `1` になります．
 冪を表に持つ素数の桁数，小さい素数の桁数，`rests` を絞るかもランダムに変えるので，小さい手札でもビット配列の列を使う部分を確かめられます．
+
+`./build/test_max_composite_engine [シード] [手札の数] [gpu]` で，葉の判定をエンジン (GPU，または同じ関数を CPU で呼ぶもの) で行ったときに，結果が同じかを比較します ([max_composite_gpu.md](max_composite_gpu.md))．

@@ -1,8 +1,9 @@
 // 手札から出せる最大の合成数を探す (並列化，途中保存，再開に対応)
 //
-// 使い方: max_composite [手札] [出力先フォルダ]
+// 使い方: max_composite [--gpu[=番号]] [手札] [出力先フォルダ]
 //   手札の既定値は山札全体 (1~K 各4枚とジョーカー2枚)．"deck" でも指定できる
 //   出力先の既定値は work/max_composite/<手札>
+//   --gpu : 葉の判定を GPU で行う (CMake の PRIMEQK_CUDA を ON にしてビルドしたときだけ使える)．番号は GPU の番号 (既定値 0)
 //
 // 素因数場の桁数 d を小さい順に調べる．d が大きいほど合成数の桁数の上限が下がるので，
 // 上限が見つかった最大値以下になれば，それが全体での最大だと確定して終わる．
@@ -74,11 +75,15 @@ vector<digit_record> load_digits(const filesystem::path &dir) {
 	return digits;
 }
 
+// GPU を使うとき，見積もりは経過時間で測る (CPU 時間には GPU の時間が入らないので)
+bool wall_time_estimate = false;
+
 // 実行中のスレッドが使ったCPU時間 [秒]
 double thread_seconds() {
 #ifdef _WIN32
 	return omp_get_wtime();
 #else
+	if (wall_time_estimate) return omp_get_wtime();
 	timespec t;
 	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
 	return t.tv_sec + t.tv_nsec / 1e9;
@@ -211,19 +216,39 @@ string format_time(double sec) {
 }
 
 int main(int argc, char **argv) {
-	if (argc > 3) {
-		cerr << "使い方: " << argv[0] << " [手札 (0-9,T,J,Q,K,X) または deck] [出力先フォルダ]" << endl;
+	vector<string> args;
+	int gpu_device = -1;
+	for (int i = 1; i < argc; i++) {
+		string a = argv[i];
+		if (a == "--gpu") gpu_device = 0;
+		else if (a.rfind("--gpu=", 0) == 0) gpu_device = atoi(a.c_str() + 6);
+		else args.push_back(a);
+	}
+	if (args.size() > 2 || (!args.empty() && args[0].rfind("--", 0) == 0)) {
+		cerr << "使い方: " << argv[0] << " [--gpu[=番号]] [手札 (0-9,T,J,Q,K,X) または deck] [出力先フォルダ]" << endl;
 		return 1;
 	}
 
-	bool is_deck = argc < 2 || string(argv[1]) == "deck";
-	string cards = normalize_hand(is_deck ? DECK : string(argv[1]));
+	unique_ptr<max_composite_engine> gpu;
+	if (gpu_device >= 0) {
+#ifdef PRIMEQK_CUDA
+		string error;
+		gpu.reset(create_max_composite_gpu_engine(gpu_device, error));
+		if (!gpu) fail("GPU を使えません: " + error);
+		wall_time_estimate = true;
+#else
+		fail("--gpu を使うには，CMake の PRIMEQK_CUDA を ON にしてビルドしてください");
+#endif
+	}
+
+	bool is_deck = args.empty() || args[0] == "deck";
+	string cards = normalize_hand(is_deck ? DECK : args[0]);
 	hand h(cards);
 	int max_d = h.max_natural().second;
 	if (max_d < 3) fail("手札が少なすぎます");
 	if (max_d > 73) fail("手札が多すぎます (73桁まで)");
 
-	filesystem::path dir = argc > 2 ? filesystem::path(argv[2]) : filesystem::path("work/max_composite") / (is_deck ? "deck" : cards);
+	filesystem::path dir = args.size() > 1 ? filesystem::path(args[1]) : filesystem::path("work/max_composite") / (is_deck ? "deck" : cards);
 	filesystem::create_directories(dir);
 	lock_directory(dir);
 
@@ -241,7 +266,7 @@ int main(int argc, char **argv) {
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 
-	cout << "手札 " << cards << " (" << max_d << "桁), 出力先 " << dir.string() << endl;
+	cout << "手札 " << cards << " (" << max_d << "桁), 出力先 " << dir.string() << (gpu ? ", " + gpu->name() : string()) << endl;
 	if (resumed) cout << "再開: 素因数場 " << now.d << "桁, 最大 " << (best.s.empty() ? "なし" : best.s) << endl;
 
 	vector<digit_record> digits = load_digits(dir);
@@ -368,6 +393,7 @@ int main(int argc, char **argv) {
 			fail("素因数場 " + to_string(now.d) + "桁では20桁以上の素数が必要になり，対応していません");
 		}
 		log("素因数場 " + to_string(now.d) + "桁の表: " + search.summary());
+		if (gpu) search.use_engine(gpu.get());
 		if (now.old) {
 			if (now.unit < search.small_units()) now.pos = search.small_position(now.unit, now.pos);
 			now.old = false;
@@ -385,7 +411,8 @@ int main(int argc, char **argv) {
 		if (stop_requested) break;
 
 		if (now.pos == 0) now.pos = search.large_begin();
-		bool done = run(search, search.large_end(), 1 << 8, 1, 1 << 22, name + "大きい素数",
+		//GPU では1回を長くして，呼び出しの手間を減らす
+		bool done = run(search, search.large_end(), 1 << 8, 1, gpu ? uint64_t(1) << 30 : 1 << 22, name + "大きい素数",
 			[&](uint64_t lo, uint64_t hi, result &r) { search.search_large(lo, hi, r); });
 		if (!done) break;
 

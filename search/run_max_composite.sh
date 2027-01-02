@@ -2,6 +2,7 @@
 # 最大の合成数の探索と，進捗の Gist への更新をまとめて動かす
 #
 # 使い方: search/run_max_composite.sh [手札 出力先フォルダ]   (省略すると山札全体)
+#   MAX_COMPOSITE_OPTIONS に max_composite のオプションを入れると渡す (例: MAX_COMPOSITE_OPTIONS=--gpu)
 #
 # 出力先に gist_id.txt があるときだけ Gist を更新する (publish_progress.py --create で作る)．
 # 探索の出力は log.txt，更新の記録は publish.log に追記する．
@@ -20,7 +21,7 @@ publish() {
 	python3 search/publish_progress.py "$dir" "$@" >> "$dir/publish.log" 2>&1
 }
 
-./build/max_composite "$1" "$dir" >> "$dir/log.txt" 2>&1 &
+./build/max_composite $MAX_COMPOSITE_OPTIONS "$1" "$dir" >> "$dir/log.txt" 2>&1 &
 search=$!
 trap 'kill -TERM $search 2>/dev/null' INT TERM HUP
 

@@ -6,6 +6,7 @@
 | :-- | :-- |
 | `core/` | 計算コア（素数判定、素因数分解、手札、最大・最小素数、合成数探索） |
 | `search/` | 探索プログラム（合成数の全列挙、最大の合成数） |
+| `gpu/` | 最大の合成数の探索の GPU（CUDA）版の部分 |
 | `test/` | テストとベンチマーク |
 | `docs/` | 各ファイルの説明 |
 | `expanded_program/` | Google Colab などで使う 1 ファイル版 |
@@ -35,5 +36,7 @@ cmake --build build -j
 ```
 ./build/max_composite
 ```
+
+GPU（NVIDIA、CUDA Toolkit が必要）を使うときは、`cmake -S . -B build -DPRIMEQK_CUDA=ON` でビルドし、`./build/max_composite --gpu` で動かします（[docs/max_composite_gpu.md](docs/max_composite_gpu.md)）。
 
 [cpp_library](https://github.com/yasunori0528/cpp_library) から履歴ごと分離したリポジトリです。
